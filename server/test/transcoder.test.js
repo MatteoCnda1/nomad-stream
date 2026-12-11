@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createTranscoder, RUNGS, parseVaDecoders, hwDecodable, conversionCost, fitsBudget, GEN9_DECODERS } from "../transcoder.js";
+import { createTranscoder, RUNGS, parseVaDecoders, hwDecodable, conversionCost, fitsBudget, GEN9_DECODERS, pacingArgs } from "../transcoder.js";
 
 const cacheDir = fs.mkdtempSync(path.join(tmpdir(), "nomad-tx-"));
 const tx = createTranscoder({ device: path.join(cacheDir, "pas-de-gpu"), cacheDir });
@@ -117,5 +117,17 @@ describe("capacité du transcodeur (#70)", () => {
   test("sans iGPU : transcodeur indisponible, création refusée", async () => {
     assert.equal(tx.available, false);
     await assert.rejects(() => tx.createJob({ plexFile: "/x.mkv" }), { status: 503 });
+  });
+});
+
+describe("rythme de conversion", () => {
+  test("1,5x le temps réel après 30 s à pleine vitesse (ffmpeg 7), sinon sans rafale", () => {
+    assert.deepEqual(pacingArgs(1.5, true), ["-readrate", "1.5", "-readrate_initial_burst", "30"]);
+    assert.deepEqual(pacingArgs(1.5, false), ["-readrate", "1.5"]);
+  });
+
+  test("0 ou valeur invalide : pleine vitesse, comme avant", () => {
+    assert.deepEqual(pacingArgs(0, true), []);
+    assert.deepEqual(pacingArgs(NaN, true), []);
   });
 });

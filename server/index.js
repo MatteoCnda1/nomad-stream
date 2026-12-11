@@ -60,6 +60,8 @@ const transcoder = process.env.NOMAD_TRANSCODER === "vaapi"
       // et conversions simultanées sur l'iGPU (défaut : 4, mesuré sur l'HD Graphics 530 de pve)
       cpuBudget: Number(process.env.NOMAD_TX_CPU) || undefined,
       gpuSlots: Number(process.env.NOMAD_TX_GPU) || undefined,
+      // Rythme de conversion après la rafale de démarrage (défaut 1,5x le temps réel ; 0 = pleine vitesse)
+      readrate: process.env.NOMAD_TX_READRATE !== undefined ? Number(process.env.NOMAD_TX_READRATE) : undefined,
     })
   : null;
 const offline = transcoder?.available ? createOffline({ transcoder, cacheDir: CACHE_DIR }) : null;

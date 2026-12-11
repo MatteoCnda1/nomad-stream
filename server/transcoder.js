@@ -22,6 +22,18 @@ const IDLE_KILL_MS = 5 * 60 * 1000; // plus aucune requête depuis 5 min : ffmpe
 const JOB_TTL_MS = 45 * 60 * 1000; // segments conservés 45 min (reprise, retour en arrière)
 const ACTIVE_MS = 60 * 1000; // lecture en cours : un segment demandé dans la dernière minute
 const DEFAULT_GPU_SLOTS = 4;
+// Rythme de conversion. À pleine vitesse, une vidéo décodée par le processeur (HEVC 10 bits)
+// prenait les 4 cœurs de pve pendant 1 à 2 min à chaque lancement ou saut (pics à 95 % mesurés le
+// 11/12/2026 sur Kaamelott Premier Volet). Après une rafale de démarrage, ffmpeg lit la source à
+// 1,5 fois le temps réel : la lecture garde de l'avance, et la conversion prend 1,5 cœur au plus.
+const DEFAULT_READRATE = 1.5;
+const READRATE_BURST = 30; // secondes de vidéo converties à pleine vitesse au démarrage et après un saut
+
+// Options d'entrée de ffmpeg pour ce rythme (aucune si readrate vaut 0)
+export function pacingArgs(readrate, withBurst) {
+  if (!(readrate > 0)) return [];
+  return ["-readrate", String(readrate), ...(withBurst ? ["-readrate_initial_burst", String(READRATE_BURST)] : [])];
+}
 const SLOW_SEGMENT_MS = 8000; // attente d'un segment au-delà de laquelle on le note dans le journal
 const AUDIO_KBPS = 128;
 
@@ -103,12 +115,16 @@ function detectDecoders(device, driver) {
   return found.size > 0 ? found : null;
 }
 
-export function createTranscoder({ device, cacheDir, driver = "iHD", mediaMap = [], cpuBudget, gpuSlots }) {
+export function createTranscoder({ device, cacheDir, driver = "iHD", mediaMap = [], cpuBudget, gpuSlots, readrate = DEFAULT_READRATE }) {
   const txDir = path.join(cacheDir, "tx");
   const jobs = new Map();
   const probeCache = new Map();
 
   const hasFfmpeg = spawnSync("ffmpeg", ["-hide_banner", "-version"], { stdio: "ignore" }).status === 0;
+  // La rafale de démarrage demande ffmpeg 7 ; sans elle, le premier segment arrive un peu plus tard
+  const hasBurst = hasFfmpeg && readrate > 0 &&
+    /readrate_initial_burst/.test(spawnSync("ffmpeg", ["-hide_banner", "-h", "full"], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }).stdout || "");
+  const pacing = pacingArgs(readrate, hasBurst);
   const available = hasFfmpeg && fs.existsSync(device);
   const unavailableReason = !hasFfmpeg ? "ffmpeg absent" : !fs.existsSync(device) ? `${device} absent` : null;
 
@@ -126,7 +142,8 @@ export function createTranscoder({ device, cacheDir, driver = "iHD", mediaMap = 
     fs.rmSync(txDir, { recursive: true, force: true });
     fs.mkdirSync(txDir, { recursive: true });
     const list = [...decoders].map(([codec, depth]) => (depth > 8 ? `${codec} (${depth} bits)` : codec)).join(", ");
-    console.log(`🎞️  Transcodeur iGPU : décodage matériel ${list}${detected ? "" : " (vainfo absent : valeurs de l'iGPU Gen9)"} ; capacité ${budget.cpu} cœur${budget.cpu > 1 ? "s" : ""}, ${budget.gpu} conversions sur l'iGPU`);
+    console.log(`🎞️  Transcodeur iGPU : décodage matériel ${list}${detected ? "" : " (vainfo absent : valeurs de l'iGPU Gen9)"} ; capacité ${budget.cpu} cœur${budget.cpu > 1 ? "s" : ""}, ${budget.gpu} conversions sur l'iGPU ; ` +
+      (pacing.length ? `rythme ${readrate}x le temps réel${hasBurst ? `, après ${READRATE_BURST} s à pleine vitesse` : ""}` : "rythme libre"));
   }
 
   // Chemin du fichier tel que vu par Plex -> chemin local
@@ -216,6 +233,7 @@ export function createTranscoder({ device, cacheDir, driver = "iHD", mediaMap = 
     // NB : pas de -copyts (ffmpeg 7.1 plante avec -copyts + saut + décodage VAAPI) ; les horodatages
     // sont recalés sur le temps du film avec -output_ts_offset
     if (start > 0) args.push("-ss", String(start));
+    args.push(...pacing);
     args.push("-i", job.file);
 
     const n = job.variants.length;
@@ -524,6 +542,7 @@ export function createTranscoder({ device, cacheDir, driver = "iHD", mediaMap = 
     return {
       decoders: Object.fromEntries(decoders),
       decodersDetected: !!detected,
+      readrate: pacing.length ? readrate : null,
       conversions: used.conversions,
       cpu: { used: Math.round(used.cpu * 10) / 10, budget: budget.cpu },
       gpu: { used: used.gpu, budget: budget.gpu },
