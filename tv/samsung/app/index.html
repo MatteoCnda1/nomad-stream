@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Nomad</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; background: #0c0c0e; overflow: hidden; font-family: sans-serif; color: #f4f4f5; }
+  #f { position: fixed; top: 0; left: 0; right: 0; bottom: 0; width: 100%; height: 100%; border: 0; visibility: hidden; }
+  #msg { position: absolute; top: 38%; width: 100%; text-align: center; font-size: 44px; }
+  #msg small { display: block; margin-top: 24px; font-size: 30px; color: #a3a3ab; }
+  #logo { color: #e5131d; font-weight: bold; font-size: 72px; margin-bottom: 30px; }
+</style>
+</head>
+<body>
+<div id="msg"><div id="logo">Nomad</div><span id="txt">Connexion…</span><small id="sub"></small></div>
+<iframe id="f" allowfullscreen></iframe>
+<script src="shell.js"></script>
+</body>
+</html>

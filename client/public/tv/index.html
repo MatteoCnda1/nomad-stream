@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920">
+<title>Nomad Stream</title>
+<!-- Page télé : JavaScript ES5 et CSS simples, pour les navigateurs de télé anciens (Samsung 2017 = Chrome 47) -->
+<link rel="stylesheet" href="tv.css?v=1">
+</head>
+<body>
+<div id="app">
+  <div id="view"></div>
+  <div id="nav" class="hidden"></div>
+</div>
+<div id="player" class="hidden">
+  <video id="video" preload="auto"></video>
+  <div class="top"><div class="ptitle" id="ptitle"></div><div class="psub" id="psub"></div></div>
+  <div class="osd">
+    <div class="times"><span class="state" id="pstate"></span><span id="ptime"></span></div>
+    <div class="track"><div class="buf" id="pbuf"></div><div class="pos" id="ppos"></div><div class="knob" id="pknob"></div></div>
+    <div class="hint">OK : pause &nbsp;·&nbsp; ◀ ▶ : reculer / avancer &nbsp;·&nbsp; ▼ : audio et sous-titres &nbsp;·&nbsp; Retour : quitter</div>
+  </div>
+  <div class="center hidden" id="pcenter"></div>
+  <div class="panel hidden" id="ppanel"></div>
+</div>
+<div id="toast"><span id="toasttext"></span></div>
+<script src="tv.js?v=1"></script>
+</body>
+</html>

@@ -96,6 +96,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Page télé (/tv/) : jamais en cache, et surtout jamais gardée à la place de la page de l'appli
+  if (url.origin === self.location.origin && url.pathname.startsWith('/tv/')) {
+    return;
+  }
+
   // 3. Assets applicatifs statiques (JS, CSS, Polices Google) - Stratégie Cache-First
   if (url.pathname.startsWith('/assets/') ||
       url.pathname.endsWith('.js') ||

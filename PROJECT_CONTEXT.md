@@ -87,6 +87,17 @@ ssh pve 'pct exec 105 -- tailscale debug netmap' | jq -c '.PacketFilter[] | {Src
 
 ---
 
+## 📺 Nomad sur la télé du salon (Samsung 2017)
+
+> Depuis le 12/12/2026. Détails, installation et utilisation : [`tv/samsung/README.md`](tv/samsung/README.md).
+
+* **Appli « Nomad »** installée sur la télé (UE65MU6405, Tizen 3.0, `192.168.1.11`) en mode développeur : une coque qui ouvre **`http://192.168.1.147:3000/tv/`** en plein écran.
+* **Page télé `/tv/`** (`client/public/tv/`) : JavaScript ES5 sans compilation et CSS simple, car le navigateur de la télé est un Chrome 47. Profils, accueil, films, séries, lecture HLS par le lecteur de la télé (repli sur hls.js), audio et sous-titres, épisode suivant. `npm test` (client) vérifie la compatibilité.
+* L'appli du téléphone ne tourne pas sur cette télé, et dans son navigateur les flèches pilotent un pointeur : d'où la page dédiée et l'appli installée.
+* La télé est appairée sous le nom « Nomad Stream » (jeton dans `/root/.nomad-tv-token` du LXC 105, outil `tv/samsung/samsung_ws.py` copié en `/root/samsung_ws.py`) : elle peut ouvrir une appli ou une page à distance (piste pour un bouton « Sur la télé »).
+
+---
+
 ## 🎵 Bibliothèque musique : travail en cours, à reprendre
 
 > **Mis en pause le 01/11/2026 au soir** (coupure de connexion). Les outils, plans, journaux et résultats sont sur pve dans `/root/musique-nettoyage/` (`LISEZMOI.md` pour le mode d'emploi). Les scripts Plex sont dans le LXC 105 : `/root/plex-musique-rafraichir.sh`, `plex-actualiser.sh`, `plex-fusionner.sh`, `liste-titres.sh`, `sessions.sh` (qui lit en ce moment).
