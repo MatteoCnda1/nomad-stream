@@ -19,6 +19,31 @@
     try { tizen.application.getCurrentApplication().exit(); } catch (e) { /* hors télé */ }
   }
 
+  // Cadre plein écran sans bordure, réglé aussi ici : sur la télé (Tizen 3.0), les styles de la page
+  // n'ont pas été appliqués au cadre (300 × 150 avec une bordure grise)
+  var html = document.documentElement;
+  var body = document.body;
+  html.style.margin = body.style.margin = "0";
+  html.style.padding = body.style.padding = "0";
+  html.style.overflow = body.style.overflow = "hidden";
+  html.style.background = body.style.background = "#0c0c0e";
+  frame.style.position = "fixed";
+  frame.style.top = frame.style.left = "0";
+  frame.style.border = "0";
+  frame.style.margin = frame.style.padding = "0";
+  frame.style.background = "#0c0c0e";
+  frame.setAttribute("frameborder", "0");
+  function size() {
+    var w = window.innerWidth || screen.width || 1920;
+    var h = window.innerHeight || screen.height || 1080;
+    frame.style.width = w + "px";
+    frame.style.height = h + "px";
+    frame.width = w;
+    frame.height = h;
+  }
+  size();
+  window.addEventListener("resize", size);
+
   function focusFrame() {
     try { frame.contentWindow.focus(); } catch (e) { /* cadre pas encore prêt */ }
   }

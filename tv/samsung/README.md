@@ -53,6 +53,18 @@ Il faut le garder : une mise à jour signée avec un autre certificat oblige à 
 
 Le mode développeur peut ensuite être désactivé : l'appli reste installée.
 
+## Points propres à ces télés
+
+- Dans l'appli, le cadre qui contient la page n'a pas pris ses styles en pourcentage (300 × 150,
+  bordure grise) : la coque le règle en pixels depuis `shell.js`, et ses styles sont dans
+  `shell.css`.
+- Le lecteur intégré lit bien le HLS de la conversion iGPU ; il commence par la plus basse qualité
+  (un segment), puis passe à la meilleure. Pour une reprise avec sous-titres (liste de Plex qui
+  couvre tout le titre), il téléchargerait tous les segments précédents : la page passe alors par
+  hls.js, qui part du bon segment (3 s au lieu de 23 s).
+- `?debug=1` sur la page télé envoie l'état de l'écran après chaque touche (`POST /log`) : utile
+  avec un petit serveur de diagnostic sur le réseau, puisqu'on ne voit pas l'écran depuis le PC.
+
 ## Si l'IP de la passerelle change
 
 L'adresse de la page télé est figée dans l'appli. Si la box donne une autre IP au LXC `nomad`,

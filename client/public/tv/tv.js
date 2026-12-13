@@ -924,6 +924,10 @@
         q += "&partId=" + m.partId + "&subtitleStreamID=" + (P.subtitle === null ? 0 : P.subtitle);
         if (P.audio !== null) q += "&audioStreamID=" + P.audio;
       }
+      // La liste de Plex couvre tout le titre : pour reprendre en cours de route, le lecteur de la
+      // télé télécharge d'abord tous les segments précédents (23 s pour 22 min). hls.js part
+      // directement du bon segment.
+      if (at > 10) P.native = false;
       attach("/api/stream/hls/start.m3u8?" + q, at);
     }
 
@@ -1072,7 +1076,8 @@
       : P.waitingSince ? "Chargement…" : "Lecture";
     playerEl("pstate").textContent = state;
     if (P.waitingSince && P.started && Date.now() - P.waitingSince > 1500 && playerEl("pcenter").className.indexOf("hidden") >= 0) centerSpinner("Chargement…", true);
-    if (P.waitingSince && Date.now() - P.waitingSince > 25000) {
+    // Lecture figée : nouvel essai (plus de patience au démarrage, Plex peut être lent à incruster)
+    if (P.waitingSince && Date.now() - P.waitingSince > (P.started ? 25000 : 45000)) {
       P.waitingSince = 0;
       restartAfterFailure();
     }
@@ -1258,10 +1263,16 @@
   function choose(audio, subtitle) {
     hidePanel();
     if (audio === P.audio && subtitle === P.subtitle) return;
+    var text = subtitle === null ? "Sous-titres désactivés" : "Sous-titres incrustés dans l'image";
+    if (audio !== P.audio) {
+      each(P.media.audioStreams || [], function (a) {
+        if (a.id === audio) text = "Audio : " + (a.title || a.language || "piste " + a.index);
+      });
+    }
     P.audio = audio;
     P.subtitle = subtitle;
     P.dirty = true;
-    toast(subtitle === null ? "Sous-titres désactivés" : "Sous-titres incrustés dans l'image");
+    toast(text);
     start(position());
   }
 
@@ -1322,15 +1333,53 @@
     return false;
   }
 
+  // Mode débogage (?debug=1) : état de l'écran après chaque touche, pour suivre la télé à distance
+  function visibleText(id) {
+    var e = byId(id);
+    return e && e.offsetParent !== null ? (e.textContent || "").replace(/\s+/g, " ").slice(0, 120) : null;
+  }
+  function snapshot(key) {
+    var f = focused;
+    var r = f && f.getBoundingClientRect();
+    var s = {
+      key: key, screen: current && current.name,
+      focus: f ? (f.getAttribute("data-k") || (f.textContent || "").replace(/\s+/g, " ").slice(0, 50)) : null,
+      rect: r ? [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] : null,
+      scroll: Math.round(byId("view").scrollTop), win: [window.innerWidth, window.innerHeight],
+      zoom: document.body.style.zoom, toast: byId("toast").className === "show" ? byId("toasttext").textContent : null
+    };
+    if (P.open) {
+      var b = video.buffered;
+      s.player = {
+        mode: P.mode, native: P.native, rs: video.readyState, t: Math.round(video.currentTime * 10) / 10,
+        d: Math.round(video.duration || 0), paused: video.paused, size: [video.videoWidth, video.videoHeight],
+        buf: b && b.length ? Math.round(b.end(b.length - 1)) : 0, center: visibleText("pcenter"),
+        panel: visibleText("ppanel"), osd: visibleText("pstate")
+      };
+    }
+    return s;
+  }
+  function traceKey(code) {
+    if (DEBUG) setTimeout(function () { debug("etat", snapshot(code)); }, 400);
+  }
+
   document.addEventListener("keydown", function (e) {
+    traceKey(e.keyCode);
     if (onKey(e.keyCode)) e.preventDefault();
   });
 
   // Touches relayées par la coque de l'appli (quand le cadre n'avait pas le focus)
   window.addEventListener("message", function (e) {
     if (e.source !== window.parent || !e.data || typeof e.data.nomadKey !== "number") return;
+    traceKey("relais " + e.data.nomadKey);
     onKey(e.data.nomadKey);
   });
+  if (DEBUG) {
+    setInterval(function () { if (P.open) debug("lecteur", snapshot(null).player); }, 5000);
+    each(["loadedmetadata", "playing", "waiting", "stalled", "seeked", "ended"], function (ev) {
+      video.addEventListener(ev, function () { debug("video " + ev, { t: Math.round(video.currentTime * 10) / 10, rs: video.readyState }); });
+    });
+  }
 
   // Appli mise en arrière-plan (touche Accueil) : pause et position enregistrée
   document.addEventListener("visibilitychange", function () {
@@ -1350,5 +1399,6 @@
   });
 
   debug("demarrage", { ua: navigator.userAgent, w: window.innerWidth, h: window.innerHeight, app: IN_APP, tizen: typeof window.tizen });
+  if (DEBUG) setTimeout(function () { debug("etat", snapshot("depart")); }, 3000);
   show("profiles", {});
 })();
