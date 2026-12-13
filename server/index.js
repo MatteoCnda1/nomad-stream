@@ -177,14 +177,17 @@ app.get("/api/version", (req, res) => {
 });
 
 // Fichiers PWA racine (icônes, écrans de démarrage) avec cache modéré. Sauf la page de l'appli,
-// le service worker et le manifest : revérifiés à chaque ouverture (304 s'ils n'ont pas changé).
+// le service worker, le manifest et la page télé (/tv/, fichiers sans empreinte) : revérifiés à
+// chaque ouverture (304 s'ils n'ont pas changé).
 // Avec une heure de cache, l'appli installée rouvrait l'ancienne page, donc l'ancienne version,
 // pendant une heure après chaque déploiement.
 const ALWAYS_REVALIDATE = new Set(["index.html", "sw.js", "manifest.json"]);
 app.use(express.static(clientDist, {
   maxAge: "1h",
   setHeaders: (res, filePath) => {
-    if (ALWAYS_REVALIDATE.has(path.basename(filePath))) res.setHeader("Cache-Control", "no-cache");
+    if (ALWAYS_REVALIDATE.has(path.basename(filePath)) || filePath.includes(`${path.sep}tv${path.sep}`)) {
+      res.setHeader("Cache-Control", "no-cache");
+    }
   },
 }));
 
