@@ -5,6 +5,8 @@
 #   Désactivé tant que la variable APPLE_UPLOAD_ENABLED ne vaut pas true.
 # Secrets : ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (contenu du .p8) ; variables APPLE_TEAM_ID,
 # APPLE_DEVICES ("Nom=UDID;Nom=UDID", enregistrés automatiquement).
+# Signature manuelle : secrets APPLE_DIST_P12 (base64), APPLE_DIST_P12_PASSWORD, APPLE_PROFILE (base64 du
+# profil App Store « Nomad App Store 2 ») ; certificat et clé gardés dans ~/.config/nomad-apple.
 # Dépôt public : runners macOS gratuits. Les secrets ne sont jamais exposés aux PR (job build sans secret).
 name: Apple
 
@@ -63,6 +65,24 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q "pyjwt[crypto]==2.10.1"
           "$RUNNER_TEMP/venv/bin/python" apple/ci/register_devices.py
+      - name: Certificat de distribution et profil
+        env:
+          P12: ${{ secrets.APPLE_DIST_P12 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DIST_P12_PASSWORD }}
+          PROFILE: ${{ secrets.APPLE_PROFILE }}
+        run: |
+          KC="$RUNNER_TEMP/signing.keychain-db"; KCPASS=$(uuidgen)
+          security create-keychain -p "$KCPASS" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KCPASS" "$KC"
+          echo "$P12" | base64 -d > "$RUNNER_TEMP/asc/dist.p12"
+          security import "$RUNNER_TEMP/asc/dist.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple: -k "$KCPASS" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$dir"; echo "$PROFILE" | base64 -d > "$dir/nomad-appstore.mobileprovision"
+          done
+          security find-identity -v -p codesigning "$KC"
       - name: Archiver et envoyer sur TestFlight
         working-directory: apple
         env:
@@ -79,10 +99,32 @@ jobs:
           for plat in iOS; do  # macOS : nécessite un Mac enregistré (à venir)
             xcodebuild archive -project Nomad.xcodeproj -scheme Nomad -configuration Release \
               -destination "generic/platform=$plat" -archivePath "$RUNNER_TEMP/Nomad-$plat.xcarchive" \
-              DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION="$BUILD" "${AUTH[@]}" -quiet
+              DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGN_STYLE=Manual \
+              CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="Nomad App Store 2" -quiet
             xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Nomad-$plat.xcarchive" \
               -exportOptionsPlist ci/ExportOptions.plist -exportPath "$RUNNER_TEMP/export-$plat" "${AUTH[@]}"
           done
+      - name: Diagnostic de signature
+        if: failure()
+        run: |
+          for a in "$RUNNER_TEMP"/*.xcarchive; do
+            app="$a/Products/Applications/Nomad.app"
+            codesign -dvvv "$app" 2>&1 | grep -vE "^(Hash|CandidateCDHash|CDHash)" || true
+            codesign -d --entitlements - "$app" 2>&1 || true
+          done
+          security find-identity -v -p codesigning || true
+      - name: Copier les journaux de distribution
+        if: failure()
+        run: mkdir -p "$RUNNER_TEMP/dlogs" && cp -R "$TMPDIR"/*.xcdistributionlogs "$RUNNER_TEMP/dlogs/" || true
+      - name: Journaux de distribution
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: distribution-logs
+          path: ${{ runner.temp }}/dlogs
+          if-no-files-found: ignore
       - name: Nettoyer la clé
         if: always()
-        run: rm -rf "$RUNNER_TEMP/asc"
+        run: |
+          rm -rf "$RUNNER_TEMP/asc"
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
