@@ -1,43 +1,174 @@
 import Foundation
 
-struct MediaItem: Decodable, Identifiable, Hashable {
+/// Élément du catalogue tel que le renvoie le serveur (`formatMediaItem`, `formatTrack`).
+struct MediaItem: Codable, Identifiable, Hashable {
     let id: String
-    let type: String?
-    let title: String?
-    let parentTitle: String?
-    let grandparentTitle: String?
-    let seasonNumber: Int?
-    let episodeNumber: Int?
-    let summary: String?
-    let year: Int?
-    let durationMinutes: Int?
-    let progressPercent: Int?
-    let rating: Double?
-    let thumb: String?
-    let art: String?
-    let grandparentThumb: String?
-    let genres: [String]?
-    let showId: String?
+    var key: String? = nil
+    var type: String? = nil
+    var title: String? = nil
+    var parentTitle: String? = nil
+    var grandparentTitle: String? = nil
+    var seasonNumber: Int? = nil
+    var episodeNumber: Int? = nil
+    var trackNumber: Int? = nil
+    var summary: String? = nil
+    var year: Int? = nil
+    var duration: Int? = nil
+    var durationMinutes: Int? = nil
+    var viewOffset: Int? = nil
+    var progressPercent: Int? = nil
+    var rating: Double? = nil
+    var thumb: String? = nil
+    var art: String? = nil
+    var parentThumb: String? = nil
+    var grandparentThumb: String? = nil
+    var genres: [String]? = nil
+    var showId: String? = nil
+    var partKey: String? = nil
+    var partId: String? = nil
+    var streamUrl: String? = nil
 
     var displayTitle: String { title ?? "Sans titre" }
     var isShow: Bool { type == "show" }
     var isEpisode: Bool { type == "episode" }
+    var isMovie: Bool { type == "movie" }
+    var isVideo: Bool { isMovie || isEpisode }
+    var isTrack: Bool { type == "track" }
+    var isAlbum: Bool { type == "album" }
+    var isArtist: Bool { type == "artist" }
 
     /// Pour un épisode, la vignette de la série se lit mieux en affiche.
     var posterPath: String? { isEpisode ? (grandparentThumb ?? thumb) : thumb }
+
+    /// Pochette d'une piste : celle de l'album.
+    var coverPath: String? { isTrack ? (parentThumb ?? thumb) : thumb }
 
     var subtitle: String? {
         if isEpisode, let s = seasonNumber, let e = episodeNumber {
             return "\(grandparentTitle ?? "") · S\(s) É\(e)"
         }
+        if isTrack { return grandparentTitle ?? parentTitle }
+        if isAlbum { return parentTitle ?? year.map(String.init) }
         return year.map(String.init)
     }
+
+    /// Flux audio direct d'une piste.
+    var audioPath: String? {
+        if let streamUrl { return streamUrl }
+        guard let partKey, let enc = partKey.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
+        return "/api/stream/audio?key=\(enc)"
+    }
+
+    // Les réponses peuvent contenir des champs d'un type inattendu (nombre au lieu de texte) :
+    // chaque champ est lu sans faire échouer tout l'élément.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.flexString(.id) ?? ""
+        key = try c.flexString(.key)
+        type = try c.flexString(.type)
+        title = try c.flexString(.title)
+        parentTitle = try c.flexString(.parentTitle)
+        grandparentTitle = try c.flexString(.grandparentTitle)
+        seasonNumber = c.flexInt(.seasonNumber)
+        episodeNumber = c.flexInt(.episodeNumber)
+        trackNumber = c.flexInt(.trackNumber)
+        summary = try c.flexString(.summary)
+        year = c.flexInt(.year)
+        duration = c.flexInt(.duration)
+        durationMinutes = c.flexInt(.durationMinutes)
+        viewOffset = c.flexInt(.viewOffset)
+        progressPercent = c.flexInt(.progressPercent)
+        rating = try? c.decodeIfPresent(Double.self, forKey: .rating)
+        thumb = try c.flexString(.thumb)
+        art = try c.flexString(.art)
+        parentThumb = try c.flexString(.parentThumb)
+        grandparentThumb = try c.flexString(.grandparentThumb)
+        genres = try? c.decodeIfPresent([String].self, forKey: .genres)
+        showId = try c.flexString(.showId)
+        partKey = try c.flexString(.partKey)
+        partId = try c.flexString(.partId)
+        streamUrl = try c.flexString(.streamUrl)
+    }
+
+    init(id: String, title: String?) {
+        self.id = id
+        self.title = title
+    }
+}
+
+extension KeyedDecodingContainer {
+    func flexString(_ key: Key) throws -> String? {
+        if let s = try? decodeIfPresent(String.self, forKey: key) { return s }
+        if let i = try? decodeIfPresent(Int.self, forKey: key) { return String(i) }
+        if let d = try? decodeIfPresent(Double.self, forKey: key) { return String(d) }
+        return nil
+    }
+
+    func flexInt(_ key: Key) -> Int? {
+        if let i = try? decodeIfPresent(Int.self, forKey: key) { return i }
+        if let d = try? decodeIfPresent(Double.self, forKey: key) { return Int(d) }
+        if let s = try? decodeIfPresent(String.self, forKey: key) { return Int(s) }
+        return nil
+    }
+}
+
+struct StreamTrack: Decodable, Identifiable, Hashable {
+    let id: Int
+    let index: Int
+    let language: String?
+    let languageCode: String?
+    let title: String?
+    let codec: String?
+    let channels: Int?
+    let selected: Bool?
+    let forced: Bool?
+
+    var label: String { title ?? language ?? "Piste \(index)" }
+}
+
+/// Fiche complète d'un film ou d'un épisode (`/api/metadata/:id`).
+struct MediaDetail: Decodable {
+    let item: MediaItem
+    let container: String?
+    let videoCodec: String?
+    let audioCodec: String?
+    let bitrate: Int?
+    let missing: Bool?
+    let mediaIndex: Int?
+    let creditsStart: Double?
+    let audioStreams: [StreamTrack]
+    let subtitleStreams: [StreamTrack]
+    let directStreamUrl: String?
+
+    private enum Keys: String, CodingKey {
+        case container, videoCodec, audioCodec, bitrate, missing, mediaIndex, creditsStart
+        case audioStreams, subtitleStreams, directStreamUrl
+    }
+
+    init(from decoder: Decoder) throws {
+        item = try MediaItem(from: decoder)
+        let c = try decoder.container(keyedBy: Keys.self)
+        container = try c.flexString(.container)
+        videoCodec = try c.flexString(.videoCodec)
+        audioCodec = try c.flexString(.audioCodec)
+        bitrate = c.flexInt(.bitrate)
+        missing = try? c.decodeIfPresent(Bool.self, forKey: .missing)
+        mediaIndex = c.flexInt(.mediaIndex)
+        creditsStart = try? c.decodeIfPresent(Double.self, forKey: .creditsStart)
+        audioStreams = (try? c.decodeIfPresent([StreamTrack].self, forKey: .audioStreams)) ?? []
+        subtitleStreams = (try? c.decodeIfPresent([StreamTrack].self, forKey: .subtitleStreams)) ?? []
+        directStreamUrl = try c.flexString(.directStreamUrl)
+    }
+
+    var defaultAudio: StreamTrack? { audioStreams.first { $0.selected == true } ?? audioStreams.first }
+    var defaultSubtitle: StreamTrack? { subtitleStreams.first { $0.selected == true } }
 }
 
 struct Hubs: Decodable {
     let onDeck: [MediaItem]?
     let recentMovies: [MediaItem]?
     let recentShows: [MediaItem]?
+    let recentMusic: [MediaItem]?
 }
 
 struct Page: Decodable {
@@ -53,6 +184,17 @@ struct Season: Decodable, Identifiable, Hashable {
     let seasonNumber: Int?
     let episodeCount: Int?
     let thumb: String?
+
+    private enum CodingKeys: String, CodingKey { case id, title, seasonNumber, episodeCount, thumb }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.flexString(.id) ?? ""
+        title = try c.flexString(.title)
+        seasonNumber = c.flexInt(.seasonNumber)
+        episodeCount = c.flexInt(.episodeCount)
+        thumb = try c.flexString(.thumb)
+    }
 }
 
 struct ShowDetail: Decodable {
@@ -61,9 +203,91 @@ struct ShowDetail: Decodable {
     let episodes: [MediaItem]
 }
 
+struct ArtistDetail: Decodable {
+    let artist: MediaItem
+    let albums: [MediaItem]
+}
+
+struct AlbumDetail: Decodable {
+    let album: MediaItem
+    let tracks: [MediaItem]
+}
+
 struct SearchResult: Decodable {
     let movies: [MediaItem]
     let shows: [MediaItem]
+    let artists: [MediaItem]
+    let albums: [MediaItem]
+    let tracks: [MediaItem]
+
+    private enum CodingKeys: String, CodingKey { case movies, shows, artists, albums, tracks }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        movies = (try? c.decodeIfPresent([MediaItem].self, forKey: .movies)) ?? []
+        shows = (try? c.decodeIfPresent([MediaItem].self, forKey: .shows)) ?? []
+        artists = (try? c.decodeIfPresent([MediaItem].self, forKey: .artists)) ?? []
+        albums = (try? c.decodeIfPresent([MediaItem].self, forKey: .albums)) ?? []
+        tracks = (try? c.decodeIfPresent([MediaItem].self, forKey: .tracks)) ?? []
+    }
+
+    var isEmpty: Bool { movies.isEmpty && shows.isEmpty && artists.isEmpty && albums.isEmpty && tracks.isEmpty }
+}
+
+struct Playlist: Decodable, Identifiable, Hashable {
+    let id: String
+    let title: String
+    let tracks: [MediaItem]
+    let coverArt: String?
+}
+
+struct ProfileData: Decodable {
+    let playlists: [Playlist]
+}
+
+struct MusicGenre: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let trackCount: Int?
+    let artistCount: Int?
+    let covers: [String]?
+}
+
+struct GenreList: Decodable { let items: [MusicGenre] }
+
+struct GenreMix: Decodable {
+    let items: [MediaItem]
+}
+
+struct TrackList: Decodable { let items: [MediaItem] }
+
+struct NextEpisode: Decodable { let next: MediaItem? }
+
+struct TxVariant: Decodable, Hashable {
+    let index: Int
+    let id: String
+    let width: Int?
+    let height: Int?
+    let kbps: Int?
+}
+
+struct TxSession: Decodable {
+    let job: String
+    let master: String
+    let variants: [TxVariant]
+}
+
+struct TxAvailability: Decodable {
+    let available: Bool?
+    let offline: Bool?
+}
+
+struct OfflineStatus: Decodable {
+    let key: String
+    let state: String // queued, encoding, ready, error
+    let progress: Double?
+    let size: Int?
+    let error: String?
 }
 
 struct Profile: Decodable, Identifiable, Hashable {
