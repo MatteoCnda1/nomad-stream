@@ -3,7 +3,8 @@
 # - Lancement manuel, ou tous les 2 mois (builds TestFlight valables 90 jours) : archive iOS
 #   et macOS signées par la clé d'API App Store Connect, puis envoi sur TestFlight.
 #   Désactivé tant que la variable APPLE_UPLOAD_ENABLED ne vaut pas true.
-# Secrets : ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (contenu du .p8) ; variable APPLE_TEAM_ID.
+# Secrets : ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (contenu du .p8) ; variables APPLE_TEAM_ID,
+# APPLE_DEVICES ("Nom=UDID;Nom=UDID", enregistrés automatiquement).
 # Dépôt public : runners macOS gratuits. Les secrets ne sont jamais exposés aux PR (job build sans secret).
 name: Apple
 
@@ -51,6 +52,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/asc"
           printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/key.p8"
           chmod 600 "$RUNNER_TEMP/asc/key.p8"
+      - name: Enregistrer les appareils (variable APPLE_DEVICES)
+        env:
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          KEY_PATH: ${{ runner.temp }}/asc/key.p8
+          DEVICES: ${{ vars.APPLE_DEVICES }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q "pyjwt[crypto]==2.10.1"
+          "$RUNNER_TEMP/venv/bin/python" apple/ci/register_devices.py
       - name: Archiver et envoyer sur TestFlight
         working-directory: apple
         env:
@@ -63,7 +74,7 @@ jobs:
           BUILD=$(( 100 + ${{ github.run_number }} ))
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/asc/key.p8"
                 -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER")
-          for plat in iOS macOS; do
+          for plat in iOS; do  # macOS : nécessite un Mac enregistré (à venir)
             xcodebuild archive -project Nomad.xcodeproj -scheme Nomad -configuration Release \
               -destination "generic/platform=$plat" -archivePath "$RUNNER_TEMP/Nomad-$plat.xcarchive" \
               DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION="$BUILD" "${AUTH[@]}" -quiet
