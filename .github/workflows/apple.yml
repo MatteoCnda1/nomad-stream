@@ -83,6 +83,22 @@ jobs:
             xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Nomad-$plat.xcarchive" \
               -exportOptionsPlist ci/ExportOptions.plist -exportPath "$RUNNER_TEMP/export-$plat" "${AUTH[@]}"
           done
+      - name: Diagnostic de signature
+        if: failure()
+        run: |
+          for a in "$RUNNER_TEMP"/*.xcarchive; do
+            app="$a/Products/Applications/Nomad.app"
+            codesign -dvvv "$app" 2>&1 | grep -vE "^(Hash|CandidateCDHash|CDHash)" || true
+            codesign -d --entitlements - "$app" 2>&1 || true
+          done
+          security find-identity -v -p codesigning || true
+      - name: Journaux de distribution
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: distribution-logs
+          path: ${{ runner.temp }}/../../../var/folders/**/*.xcdistributionlogs
+          if-no-files-found: ignore
       - name: Nettoyer la clé
         if: always()
         run: rm -rf "$RUNNER_TEMP/asc"
