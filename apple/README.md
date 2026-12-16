@@ -13,14 +13,19 @@ Serveur : `https://nomad.tail4df302.ts.net` uniquement (Tailscale requis sur l'a
 ## Projet
 - `Nomad.xcodeproj` utilise un dossier synchronisé (Xcode 16) : tout fichier ajouté dans `Nomad/` est compilé, sans toucher au `.pbxproj`.
 - Le `.pbxproj` a été écrit à la main (pas de Mac) : le premier build Xcode Cloud le valide.
-- `ci_scripts/ci_post_clone.sh` : numéro de build = `CI_BUILD_NUMBER`.
+- Build et envoi TestFlight : `.github/workflows/apple.yml` (runner macOS GitHub ; Xcode Cloud indisponible sans Mac).
 
 ## Préparation (à faire une fois, par toi)
-1. developer.apple.com → Identifiers → App ID `com.matteocnda.nomad`.
-2. App Store Connect → Mes apps → « + » → Nouvelle app : plateformes iOS et macOS, nom « Nomad », bundle `com.matteocnda.nomad`, SKU `nomad`.
-3. App Store Connect → l'appli → Xcode Cloud → Commencer : connecter le dépôt GitHub `nomad-stream` (accès à l'appli GitHub Xcode Cloud), projet `apple/Nomad.xcodeproj`, schéma `Nomad`.
-4. Workflow « TestFlight » : déclencheur sur `main` (chemin `apple/**`) + planning toutes les 8 semaines (expiration des builds à 90 jours) ; actions Archive iOS et Archive macOS ; post-action « TestFlight (test interne) ».
-5. TestFlight → groupe interne avec ton compte, installer l'appli TestFlight sur l'iPhone.
-6. Optionnel dès maintenant : demander l'entitlement CarPlay audio (developer.apple.com/contact/carplay) pour la phase 4.
+1. ✅ App ID `com.matteocnda.nomad` et appli « Nomad » (iOS + macOS) créés dans App Store Connect.
+2. **Clé d'API** : App Store Connect → Utilisateurs et accès → Intégrations → Clés d'API d'App Store Connect → « + », nom `github-actions`, rôle **Admin** (nécessaire pour que xcodebuild crée seul les certificats et profils de distribution). Télécharger le `.p8` (une seule fois possible), noter le Key ID et l'Issuer ID.
+3. **Team ID** : developer.apple.com → Compte → Détails de l'abonnement (10 caractères).
+4. GitHub → dépôt → Settings → Secrets and variables → Actions :
+   - secrets `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (tout le contenu du `.p8`) ;
+   - variables `APPLE_TEAM_ID` et, quand prêt à envoyer, `APPLE_UPLOAD_ENABLED` = `true`.
+5. Lancer : Actions → Apple → Run workflow (sur `main` une fois la PR fusionnée). Le workflow repasse seul tous les 2 mois.
+6. TestFlight → groupe interne, installer TestFlight sur l'iPhone.
+7. Optionnel : demander l'entitlement CarPlay audio (developer.apple.com/contact/carplay) pour la phase 4.
+
+Ne jamais committer le `.p8` ni le coller dans une conversation.
 
 Le nom « Nomad » peut être déjà pris sur l'App Store : App Store Connect le refusera alors à l'étape 2 (choisir par ex. « Nomad Stream » ; le nom affiché sous l'icône reste « Nomad »).

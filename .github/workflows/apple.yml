@@ -1,0 +1,75 @@
+# Appli Apple (apple/) sur un runner macOS GitHub, faute de Mac et de Xcode Cloud.
+# - PR touchant apple/ : compilation seule, sans signature (valide le projet, aucun secret).
+# - Lancement manuel, ou tous les 2 mois (builds TestFlight valables 90 jours) : archive iOS
+#   et macOS signées par la clé d'API App Store Connect, puis envoi sur TestFlight.
+#   Désactivé tant que la variable APPLE_UPLOAD_ENABLED ne vaut pas true.
+# Secrets : ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (contenu du .p8) ; variable APPLE_TEAM_ID.
+# Minutes macOS comptées x10 sur un dépôt privé : déclencheurs volontairement limités.
+name: Apple
+
+on:
+  pull_request:
+    paths: ["apple/**", ".github/workflows/apple.yml"]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 1 */2 *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler (iOS simulateur et macOS, sans signature)
+        working-directory: apple
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app || true
+          xcodebuild -version
+          for dest in "generic/platform=iOS Simulator" "generic/platform=macOS"; do
+            xcodebuild build -project Nomad.xcodeproj -scheme Nomad -destination "$dest" \
+              CODE_SIGNING_ALLOWED=NO -quiet
+          done
+
+  testflight:
+    if: github.event_name != 'pull_request' && vars.APPLE_UPLOAD_ENABLED == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clé d'API App Store Connect
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/key.p8"
+          chmod 600 "$RUNNER_TEMP/asc/key.p8"
+      - name: Archiver et envoyer sur TestFlight
+        working-directory: apple
+        env:
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          TEAM: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app || true
+          # Numéro de build unique et croissant pour App Store Connect
+          BUILD=$(( 100 + ${{ github.run_number }} ))
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/asc/key.p8"
+                -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER")
+          for plat in iOS macOS; do
+            xcodebuild archive -project Nomad.xcodeproj -scheme Nomad -configuration Release \
+              -destination "generic/platform=$plat" -archivePath "$RUNNER_TEMP/Nomad-$plat.xcarchive" \
+              DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION="$BUILD" "${AUTH[@]}" -quiet
+            xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Nomad-$plat.xcarchive" \
+              -exportOptionsPlist ci/ExportOptions.plist -exportPath "$RUNNER_TEMP/export-$plat" "${AUTH[@]}"
+          done
+      - name: Nettoyer la clé
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"

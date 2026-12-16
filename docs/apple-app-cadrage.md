@@ -21,21 +21,21 @@ Statut : **cadrage à valider**. Aucun code, aucun déploiement sans go.
 | Accès | Tailscale partout (`nomad.tail4df302.ts.net`), rien d'exposé publiquement |
 | Auth | Mot de passe actuel, cookie stocké dans le trousseau, puis choix du profil |
 | Distribution | TestFlight, rebuild automatique avant les 90 jours d'expiration |
-| Build | Pas de Mac → Xcode Cloud (25 h/mois incluses), envoi direct TestFlight |
+| Build | Pas de Mac → GitHub Actions macOS (Xcode Cloud indisponible sans Mac), envoi TestFlight par clé d'API |
 | Identité | « Nomad », `com.matteocnda.nomad`, icône PWA ; iOS/iPadOS 17+, macOS 14+ |
 
 ## Points d'attention
 - **Tailscale requis** sur chaque appareil (appli Tailscale iOS/macOS) ; pour les amis : partage de nœud ou invitation. À accompagner pour les grands-parents.
 - **CarPlay** : l'entitlement audio CarPlay doit être demandé à Apple (formulaire) ; délai inconnu → phase séparée.
 - **ATS** : HTTPS Tailscale OK ; l'adresse LAN en HTTP nécessiterait une exception → on n'utilise que l'URL Tailscale.
-- **Sans Mac** : pas de simulateur local ; tests sur appareils réels via TestFlight. Xcode Cloud exige un projet Xcode dans le repo (dossier `apple/`) et un accès GitHub.
-- **Rebuild 90 j** : workflow Xcode Cloud planifié (ex. toutes les 8 semaines) sur `main`.
+- **Sans Mac** : pas de simulateur local ; tests sur appareils réels via TestFlight. Xcode Cloud se met en route depuis Xcode (Mac) : remplacé par `.github/workflows/apple.yml`, minutes macOS x10 en dépôt privé.
+- **Rebuild 90 j** : workflow GitHub planifié tous les 2 mois sur `main`.
 - Sous-titres : vérifier que le transcodeur expose des pistes WebVTT dans le master HLS (sinon ajout serveur).
-- Secrets : signature gérée par Xcode Cloud ; aucun mot de passe dans le repo.
+- Secrets : signature automatique par xcodebuild avec la clé d'API (secrets GitHub) ; aucun mot de passe dans le repo.
 
 ## Plan par phases
-0. **Préparation** (utilisateur) : créer l'App ID et l'appli dans App Store Connect, connecter Xcode Cloud au repo, demander l'entitlement CarPlay.
-1. **Squelette** : projet `apple/` SwiftUI, connexion + profils, catalogue, recherche ; workflow Xcode Cloud → TestFlight interne. 
+0. **Préparation** (utilisateur) : créer l'App ID et l'appli dans App Store Connect, créer la clé d'API et les secrets GitHub, demander l'entitlement CarPlay.
+1. **Squelette** : projet `apple/` SwiftUI, connexion + profils, catalogue, recherche ; workflow GitHub Actions → TestFlight interne. 
 2. **Lecture** : AVPlayer (direct play / HLS transcodé), reprise synchronisée, PiP, AirPlay, pistes audio/sous-titres.
 3. **Hors-ligne** : téléchargements en arrière-plan via `/api/offline`, lecture sans réseau, reprise remontée au retour.
 4. **Musique + CarPlay** : lecture audio arrière-plan, Now Playing, écran CarPlay (si entitlement accordé).
