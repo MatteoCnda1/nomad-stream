@@ -4,7 +4,7 @@
 #   et macOS signées par la clé d'API App Store Connect, puis envoi sur TestFlight.
 #   Désactivé tant que la variable APPLE_UPLOAD_ENABLED ne vaut pas true.
 # Secrets : ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (contenu du .p8) ; variable APPLE_TEAM_ID.
-# Minutes macOS comptées x10 sur un dépôt privé : déclencheurs volontairement limités.
+# Dépôt public : runners macOS gratuits. Les secrets ne sont jamais exposés aux PR (job build sans secret).
 name: Apple
 
 on:

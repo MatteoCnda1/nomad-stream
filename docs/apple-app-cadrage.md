@@ -28,7 +28,7 @@ Statut : **cadrage à valider**. Aucun code, aucun déploiement sans go.
 - **Tailscale requis** sur chaque appareil (appli Tailscale iOS/macOS) ; pour les amis : partage de nœud ou invitation. À accompagner pour les grands-parents.
 - **CarPlay** : l'entitlement audio CarPlay doit être demandé à Apple (formulaire) ; délai inconnu → phase séparée.
 - **ATS** : HTTPS Tailscale OK ; l'adresse LAN en HTTP nécessiterait une exception → on n'utilise que l'URL Tailscale.
-- **Sans Mac** : pas de simulateur local ; tests sur appareils réels via TestFlight. Xcode Cloud se met en route depuis Xcode (Mac) : remplacé par `.github/workflows/apple.yml`, minutes macOS x10 en dépôt privé.
+- **Sans Mac** : pas de simulateur local ; tests sur appareils réels via TestFlight. Xcode Cloud se met en route depuis Xcode (Mac) : remplacé par `.github/workflows/apple.yml` (dépôt public : minutes macOS gratuites).
 - **Rebuild 90 j** : workflow GitHub planifié tous les 2 mois sur `main`.
 - Sous-titres : vérifier que le transcodeur expose des pistes WebVTT dans le master HLS (sinon ajout serveur).
 - Secrets : signature automatique par xcodebuild avec la clé d'API (secrets GitHub) ; aucun mot de passe dans le repo.
