@@ -25,14 +25,15 @@ concurrency:
 jobs:
   build:
     if: github.event_name == 'pull_request'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Compiler (iOS simulateur et macOS, sans signature)
         working-directory: apple
         run: |
-          sudo xcode-select -s /Applications/Xcode_16.4.app || true
+          # Xcode 26+ exigé par App Store Connect (SDK iOS 26) : le plus récent installé
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           xcodebuild -version
           for dest in "generic/platform=iOS Simulator" "generic/platform=macOS"; do
             xcodebuild build -project Nomad.xcodeproj -scheme Nomad -destination "$dest" \
@@ -41,7 +42,7 @@ jobs:
 
   testflight:
     if: github.event_name != 'pull_request' && vars.APPLE_UPLOAD_ENABLED == 'true'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -69,7 +70,8 @@ jobs:
           ISSUER: ${{ secrets.ASC_ISSUER_ID }}
           TEAM: ${{ vars.APPLE_TEAM_ID }}
         run: |
-          sudo xcode-select -s /Applications/Xcode_16.4.app || true
+          # Xcode 26+ exigé par App Store Connect (SDK iOS 26) : le plus récent installé
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           # Numéro de build unique et croissant pour App Store Connect
           BUILD=$(( 100 + ${{ github.run_number }} ))
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/asc/key.p8"
