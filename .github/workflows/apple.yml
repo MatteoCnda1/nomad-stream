@@ -92,12 +92,15 @@ jobs:
             codesign -d --entitlements - "$app" 2>&1 || true
           done
           security find-identity -v -p codesigning || true
+      - name: Copier les journaux de distribution
+        if: failure()
+        run: mkdir -p "$RUNNER_TEMP/dlogs" && cp -R "$TMPDIR"/*.xcdistributionlogs "$RUNNER_TEMP/dlogs/" || true
       - name: Journaux de distribution
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: distribution-logs
-          path: ${{ runner.temp }}/../../../var/folders/**/*.xcdistributionlogs
+          path: ${{ runner.temp }}/dlogs
           if-no-files-found: ignore
       - name: Nettoyer la clé
         if: always()
