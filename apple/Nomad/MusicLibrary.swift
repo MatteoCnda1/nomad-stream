@@ -90,6 +90,7 @@ final class MusicLibrary {
         }
         setLiked(liked.tracks)
         save(liked)
+        NotificationCenter.default.post(name: MusicPlayer.didChange, object: nil)
     }
 
     private func setLiked(_ tracks: [MediaItem]) {
