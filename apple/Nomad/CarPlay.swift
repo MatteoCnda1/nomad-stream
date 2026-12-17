@@ -4,8 +4,7 @@ import UIKit
 
 /// CarPlay (musique seulement : Apple n'autorise pas la vidéo dans CarPlay).
 /// Onglets Playlists, Artistes (→ albums → titres), Genres ; « En cours » sur l'écran de lecture.
-/// Ne s'affiche dans la voiture qu'une fois l'autorisation CarPlay audio accordée par Apple
-/// (entitlement com.apple.developer.carplay-audio à ajouter alors).
+/// Autorisation CarPlay audio accordée par Apple le 17/12/2026 (Nomad-iOS.entitlements + profil).
 final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegate {
     private var interface: CPInterfaceController?
 
