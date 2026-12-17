@@ -7,7 +7,14 @@
 	<array>
 		<string>audio</string>
 	</array>
-	<!-- Scène CarPlay (active seulement une fois l'autorisation CarPlay audio accordée par Apple) -->
+	<!-- Réseau local seulement (localhost, .local) : faux serveur des captures d'écran en Debug.
+	     Le vrai serveur reste en HTTPS par Tailscale. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<!-- Scène CarPlay (autorisation CarPlay audio accordée par Apple) -->
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

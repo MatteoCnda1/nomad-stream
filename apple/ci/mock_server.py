@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Faux serveur Nomad pour les captures d'écran de la CI (simulateur iOS, sans Tailscale).
+
+Données inventées et déterministes : artistes, albums, pistes, playlists, films, séries.
+Images : dégradés générés à la volée (PNG). Audio : silence (WAV).
+Usage : python3 mock_server.py 8765
+"""
+import functools
+import hashlib
+import io
+import json
+import re
+import struct
+import sys
+import wave
+import zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, unquote, urlparse
+
+PID = "p_000000000001"
+
+ARTISTS = [
+    ("Les Néons", ["Électro", "Pop"]), ("Clara Vent", ["Pop"]), ("Orage Bleu", ["Rock"]),
+    ("Midi Minuit", ["Rap"]), ("Sable Rouge", ["Rock"]), ("Nova Lune", ["Électro"]),
+    ("Kilomètre Zéro", ["Rap"]), ("Pluie d'Été", ["Jazz"]), ("Les Phares", ["Pop"]),
+    ("Ana Sol", ["Jazz", "Soul"]), ("Bruit Blanc", ["Électro"]), ("Vagues", ["Soul"]),
+]
+ALBUM_NAMES = ["Lumières", "Nuit blanche", "Horizons", "Sous la pluie", "Rivages", "Après minuit",
+               "Lignes droites", "Satellites", "Grand large", "Écho", "Fréquences", "Été indien"]
+TRACK_NAMES = ["Intro", "Plus haut", "La route", "Néon", "Respire", "Encore une fois", "Dernier métro",
+               "Cœur battant", "Soleil froid", "Sans retour", "Les quais", "Outro", "Vertige", "Minuit pile",
+               "Électrique", "Ce soir", "Lune rousse", "Dérive", "Brouillard", "Rêve éveillé"]
+
+
+def thumb(kind, rid, w=300, h=300):
+    return f"/api/image?path={quote(f'/library/metadata/{rid}/{kind}/1700000000', safe='')}&width={w}&height={h}"
+
+
+def artist_item(i):
+    name, genres = ARTISTS[i]
+    rid = 1001 + i
+    return {"id": str(rid), "key": f"/library/metadata/{rid}/children", "type": "artist", "title": name,
+            "summary": f"{name} mélange {', '.join(genres).lower()} et mélodies lumineuses depuis 2012. "
+                       "Trois albums, des centaines de concerts et un public fidèle.",
+            "genres": genres, "thumb": thumb("thumb", rid), "art": thumb("art", rid, 960, 540)}
+
+
+def album_item(a, j):
+    rid = 2001 + a * 10 + j
+    artist = 1001 + a
+    return {"id": str(rid), "key": f"/library/metadata/{rid}/children", "type": "album",
+            "title": ALBUM_NAMES[(a * 3 + j) % len(ALBUM_NAMES)], "parentTitle": ARTISTS[a][0],
+            "year": 2024 - j * 3 - a % 3, "thumb": thumb("thumb", rid), "parentThumb": thumb("thumb", artist),
+            "genres": ARTISTS[a][1], "addedAt": 1765000000 - rid}
+
+
+def track_item(a, j, k):
+    album = album_item(a, j)
+    rid = 30001 + a * 1000 + j * 50 + k
+    part = f"/library/parts/{rid}/file.flac"
+    return {"id": str(rid), "key": f"/library/metadata/{rid}", "type": "track",
+            "title": TRACK_NAMES[(a * 7 + j * 5 + k) % len(TRACK_NAMES)], "parentTitle": album["title"],
+            "grandparentTitle": ARTISTS[a][0], "trackNumber": k + 1, "duration": 150000 + (rid * 7919) % 120000,
+            "thumb": album["thumb"], "parentThumb": album["thumb"], "grandparentThumb": thumb("thumb", 1001 + a),
+            "partKey": part, "partId": str(rid), "streamUrl": f"/api/stream/audio?key={quote(part, safe='')}"}
+
+
+def albums_of(a):
+    return [album_item(a, j) for j in range(3)]
+
+
+def tracks_of(a, j):
+    return [track_item(a, j, k) for k in range(10)]
+
+
+def all_tracks():
+    return [t for a in range(len(ARTISTS)) for j in range(3) for t in tracks_of(a, j)]
+
+
+def video(i, kind):
+    rid = 5001 + i if kind == "movie" else 6001 + i
+    titles = ["Le Dernier Train", "Ciel d'acier", "Les Oubliés", "Marée haute", "Opération Lumière",
+              "Nuit polaire", "La Frontière", "Héritage", "Vent du nord", "Point zéro"]
+    item = {"id": str(rid), "key": f"/library/metadata/{rid}", "type": kind, "title": titles[i % len(titles)],
+            "year": 2015 + i, "duration": 6600000, "summary": "Un film inventé pour les captures d'écran.",
+            "thumb": thumb("thumb", rid, 300, 450), "art": thumb("art", rid, 960, 540)}
+    if kind == "movie" and i < 3:
+        item.update(viewOffset=2400000, progressPercent=36)
+    return item
+
+
+def playlists():
+    t = all_tracks()
+    return [
+        {"id": "pl_liked", "title": "Titres likés", "description": "", "createdAt": 1, "updatedAt": 1,
+         "tracks": [t[i] for i in (3, 41, 77, 120, 155, 200, 230, 301, 12, 64)]},
+        {"id": "pl_1", "title": "Route des vacances", "description": "", "createdAt": 1, "updatedAt": 1,
+         "tracks": t[0:40:3]},
+        {"id": "pl_2", "title": "Soirée calme", "description": "", "createdAt": 1, "updatedAt": 1,
+         "tracks": t[210:300:4]},
+        {"id": "pl_3", "title": "Sport", "description": "", "createdAt": 1, "updatedAt": 1, "tracks": t[90:150:5]},
+        {"id": "pl_4", "title": "Rap FR", "description": "", "createdAt": 1, "updatedAt": 1, "tracks": t[90:120]},
+    ]
+
+
+def genres():
+    names = sorted({g for _, gs in ARTISTS for g in gs})
+    out = []
+    for g in names:
+        idx = [i for i, (_, gs) in enumerate(ARTISTS) if g in gs]
+        out.append({"id": g, "name": g, "trackCount": 30 * len(idx), "artistCount": len(idx),
+                    "covers": [album_item(i, 0)["thumb"] for i in idx[:4]]})
+    return out
+
+
+@functools.lru_cache(maxsize=512)
+def png(width, height, seed):
+    """Dégradé diagonal entre deux couleurs tirées du chemin de l'image (240 px au plus : l'appli agrandit)."""
+    scale = min(1.0, 240 / max(width, height, 1))
+    width, height = max(1, int(width * scale)), max(1, int(height * scale))
+    h = hashlib.sha1(seed.encode()).digest()
+    c1, c2 = h[0:3], h[3:6]
+    w, ht = width, height
+    cell = max(8, int(40 * scale))
+    rows = bytearray()
+    for y in range(ht):
+        rows.append(0)
+        for x in range(w):
+            t = (x / w + y / ht) / 2
+            band = 0.12 if ((x // cell + y // cell) % 2 == 0 and h[6] % 2) else 0
+            rows += bytes(min(255, int(c1[i] * (1 - t) + c2[i] * t + band * 255)) for i in range(3))
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, ht, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b""))
+
+
+def silence(seconds=240):
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(1)
+        wav.setframerate(8000)
+        wav.writeframes(b"\x80" * 8000 * seconds)
+    return buf.getvalue()
+
+
+SILENCE = silence()
+
+
+def route(method, path, query):
+    if path == "/api/auth/check":
+        return {"enabled": False, "authed": True}
+    if path == "/api/profiles":
+        return {"profiles": [{"id": PID, "name": "Démo", "color": "#e5131d"}]}
+    if path == f"/api/profiles/{PID}/data":
+        return {"playlists": playlists(), "wishlist": [], "repaired": 0}
+    if method == "PUT" and path.startswith(f"/api/profiles/{PID}/playlists/"):
+        return {}
+    if path == "/api/hubs":
+        return {"onDeck": [video(i, "movie") for i in range(3)], "recentMovies": [video(i, "movie") for i in range(8)],
+                "recentShows": [video(i, "show") for i in range(8)],
+                "recentMusic": [album_item(a, 0) for a in range(8)]}
+    if path in ("/api/movies", "/api/shows"):
+        kind = "movie" if path == "/api/movies" else "show"
+        items = [video(i, kind) for i in range(10)]
+        return {"items": items, "offset": 0, "limit": 60, "totalSize": len(items)}
+    if path == "/api/music/artists":
+        off = int(query.get("offset", ["0"])[0])
+        items = [artist_item(i) for i in range(len(ARTISTS))][off:]
+        return {"items": items, "offset": off, "limit": 120, "totalSize": len(ARTISTS)}
+    m = re.fullmatch(r"/api/music/artists/(\d+)", path)
+    if m:
+        a = int(m.group(1)) - 1001
+        if 0 <= a < len(ARTISTS):
+            return {"artist": artist_item(a), "albums": albums_of(a)}
+    m = re.fullmatch(r"/api/music/albums/(\d+)", path)
+    if m:
+        rid = int(m.group(1)) - 2001
+        a, j = divmod(rid, 10)
+        if 0 <= a < len(ARTISTS) and 0 <= j < 3:
+            return {"album": album_item(a, j), "tracks": tracks_of(a, j)}
+    if path == "/api/music/genres":
+        return {"items": genres()}
+    m = re.fullmatch(r"/api/music/genres/(.+)/mix", path)
+    if m:
+        g = unquote(m.group(1))
+        return {"items": [t for t in all_tracks() if any(g in ARTISTS[i][1] and t["grandparentTitle"] == ARTISTS[i][0]
+                                                         for i in range(len(ARTISTS)))][:60]}
+    if path == "/api/music/radio":
+        return {"items": all_tracks()[40:60]}
+    if path == "/api/search":
+        q = query.get("q", [""])[0].lower()
+        match = lambda s: q in (s or "").lower()
+        return {"movies": [v for v in (video(i, "movie") for i in range(10)) if match(v["title"])],
+                "shows": [], "artists": [artist_item(i) for i in range(len(ARTISTS)) if match(ARTISTS[i][0])],
+                "albums": [x for a in range(len(ARTISTS)) for x in albums_of(a) if match(x["title"])],
+                "tracks": [t for t in all_tracks() if match(t["title"])][:20]}
+    if path == "/api/tx/available":
+        return {"available": False, "offline": False}
+    if path in ("/api/timeline", "/api/playback/log"):
+        return {}
+    return None
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send(self, code, body, ctype):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "max-age=3600")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_range(self, body, ctype):
+        """Réponse 206 si le client demande un morceau (AVPlayer lit l'audio par plages)."""
+        m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+        if not m:
+            self.send_response(200)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
+        start = int(m.group(1)) if m.group(1) else max(0, len(body) - int(m.group(2) or 0))
+        end = min(int(m.group(2)), len(body) - 1) if m.group(1) and m.group(2) else len(body) - 1
+        part = body[start:end + 1]
+        self.send_response(206)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Range", f"bytes {start}-{end}/{len(body)}")
+        self.send_header("Content-Length", str(len(part)))
+        self.end_headers()
+        self.wfile.write(part)
+
+    def handle_any(self, method):
+        url = urlparse(self.path)
+        query = parse_qs(url.query)
+        if method in ("POST", "PUT"):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if url.path == "/api/image":
+            p = query.get("path", [""])[0]
+            seed = re.sub(r"/(thumb|art)/\d+", "", p)
+            return self.send(200, png(int(query.get("width", ["300"])[0]), int(query.get("height", ["300"])[0]), seed),
+                             "image/png")
+        if url.path == "/api/stream/audio":
+            return self.send_range(SILENCE, "audio/wav")
+        data = route(method, url.path, query)
+        if data is None:
+            return self.send(404, b'{"error":"Introuvable"}', "application/json")
+        self.send(200, json.dumps(data).encode(), "application/json")
+
+    def do_GET(self):
+        self.handle_any("GET")
+
+    def do_POST(self):
+        self.handle_any("POST")
+
+    def do_PUT(self):
+        self.handle_any("PUT")
+
+    def do_DELETE(self):
+        self.send(204, b"", "application/json")
+
+
+if __name__ == "__main__":
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
+    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()

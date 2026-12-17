@@ -28,8 +28,8 @@ struct DownloadsView: View {
                 Section {
                     let ready = downloads.tracks.filter { $0.state == .ready }.map(\.item)
                     ForEach(Array(downloads.tracks.enumerated()), id: \.element.id) { _, e in
-                        TrackRow(track: e.item, showArtist: true) {
-                            if let i = ready.firstIndex(of: e.item) { MusicPlayer.shared.play(ready, startAt: i, title: "Téléchargements") }
+                        TrackRow(track: e.item) {
+                            if let i = ready.firstIndex(of: e.item) { MusicPlayer.shared.play(ready, startAt: i, context: .downloads) }
                         }
                         .swipeActions { Button("Supprimer", role: .destructive) { downloads.remove(e) } }
                     }
@@ -37,7 +37,7 @@ struct DownloadsView: View {
                     HStack {
                         Text("Musique")
                         Spacer()
-                        Button("Tout lire") { MusicPlayer.shared.play(downloads.tracks.filter { $0.state == .ready }.map(\.item), title: "Téléchargements") }
+                        Button("Tout lire") { MusicPlayer.shared.play(downloads.tracks.filter { $0.state == .ready }.map(\.item), context: .downloads) }
                             .font(.caption)
                     }
                 }

@@ -70,6 +70,14 @@ final class API: @unchecked Sendable {
         return try await send(req)
     }
 
+    func put<B: Encodable, T: Decodable>(_ path: String, json: B) async throws -> T {
+        var req = URLRequest(url: url(path))
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(json)
+        return try await send(req)
+    }
+
     /// Requête dont la réponse n'intéresse pas (arrêt d'une session, maintien en vie).
     @discardableResult
     func fire(_ path: String, method: String = "GET") async -> Int? {
