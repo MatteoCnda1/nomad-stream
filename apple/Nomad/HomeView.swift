@@ -11,6 +11,7 @@ struct HomeView: View {
                     Shelf(title: "Reprendre la lecture", items: hubs.onDeck ?? [])
                     Shelf(title: "Films ajoutés", items: hubs.recentMovies ?? [])
                     Shelf(title: "Séries récentes", items: hubs.recentShows ?? [])
+                    Shelf(title: "Musique ajoutée", items: hubs.recentMusic ?? [], square: true)
                 }
                 .padding(.vertical)
             } else if let error {
@@ -20,7 +21,12 @@ struct HomeView: View {
             }
         }
         .navigationTitle("Nomad")
-        .toolbar { ToolbarItem { ProfileMenu() } }
+        .toolbar {
+            ToolbarItem {
+                NavigationLink { DownloadsView() } label: { Label("Téléchargements", systemImage: "arrow.down.circle") }
+            }
+            ToolbarItem { ProfileMenu() }
+        }
         .refreshable { await load() }
         .task { if hubs == nil { await load() } }
     }

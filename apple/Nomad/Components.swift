@@ -3,24 +3,29 @@ import SwiftUI
 struct Poster: View {
     let path: String?
     var aspect: CGFloat = 2 / 3
+    var placeholder = "film"
 
     var body: some View {
-        AsyncImage(url: path.map { API.shared.url($0) }) { phase in
-            if let image = phase.image { image.resizable().scaledToFill() }
-            else { Rectangle().fill(.quaternary).overlay(Image(systemName: "film").foregroundStyle(.secondary)) }
-        }
-        .aspectRatio(aspect, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        Color.clear
+            .aspectRatio(aspect, contentMode: .fit)
+            .overlay {
+                AsyncImage(url: path.map { API.shared.url($0) }) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() }
+                    else { Rectangle().fill(.quaternary).overlay(Image(systemName: placeholder).foregroundStyle(.secondary)) }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }
 
 struct PosterCard: View {
     let item: MediaItem
     var width: CGFloat? = nil
+    var square = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Poster(path: item.posterPath)
+            Poster(path: item.posterPath, aspect: square ? 1 : 2 / 3, placeholder: square ? "music.note" : "film")
                 .overlay(alignment: .bottom) {
                     if let p = item.progressPercent, p > 0 {
                         ProgressView(value: Double(p), total: 100).tint(.accentColor).padding(6)
@@ -37,6 +42,7 @@ struct PosterCard: View {
 struct Shelf: View {
     let title: String
     let items: [MediaItem]
+    var square = false
 
     var body: some View {
         if !items.isEmpty {
@@ -44,7 +50,7 @@ struct Shelf: View {
                 Text(title).font(.title3.bold()).padding(.horizontal)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 12) {
-                        ForEach(items) { item in ItemLink(item: item) { PosterCard(item: item, width: 130) } }
+                        ForEach(items) { item in ItemLink(item: item) { PosterCard(item: item, width: 130, square: square) } }
                     }
                     .padding(.horizontal)
                 }
