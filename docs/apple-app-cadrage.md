@@ -35,10 +35,14 @@ Statut : **cadrage à valider**. Aucun code, aucun déploiement sans go.
 
 ## Plan par phases
 0. **Préparation** (utilisateur) : créer l'App ID et l'appli dans App Store Connect, créer la clé d'API et les secrets GitHub, demander l'entitlement CarPlay.
-1. **Squelette** : projet `apple/` SwiftUI, connexion + profils, catalogue, recherche ; workflow GitHub Actions → TestFlight interne. 
-2. **Lecture** : AVPlayer (direct play / HLS transcodé), reprise synchronisée, PiP, AirPlay, pistes audio/sous-titres.
-3. **Hors-ligne** : téléchargements en arrière-plan via `/api/offline`, lecture sans réseau, reprise remontée au retour.
-4. **Musique + CarPlay** : lecture audio arrière-plan, Now Playing, écran CarPlay (si entitlement accordé).
-5. **Ouverture** : testeurs externes (famille, grands-parents, amis), guide d'installation Tailscale + TestFlight, rebuild planifié.
+1. ✅ **Squelette** : projet `apple/` SwiftUI, connexion + profils, catalogue, recherche ; workflow GitHub Actions → TestFlight interne (build 110, 17/12).
+2. ✅ (code, PR #115) **Lecture** : AVPlayer (direct play / HLS transcodé), reprise synchronisée, PiP, AirPlay, pistes audio/sous-titres.
+3. ✅ (code, PR #115) **Hors-ligne** : téléchargements en arrière-plan via `/api/offline`, lecture sans réseau, reprise remontée au retour.
+4. ✅ (code, PR #115) **Musique + CarPlay** : lecture audio arrière-plan, Now Playing, écran CarPlay (si entitlement accordé).
+   Demande du 17/12 : films/séries dans CarPlay → impossible (Apple n'a aucune catégorie vidéo CarPlay) ; dans CarPlay on navigue
+   dans les playlists, artistes et genres. Pour la vidéo en voiture : AirPlay depuis le lecteur vers l'écran du véhicule à l'arrêt
+   (iOS 26, voitures compatibles).
+5. **Ouverture** : testeurs externes (famille, grands-parents, amis), guide d'installation [docs/apple-testeurs.md](apple-testeurs.md), rebuild planifié (fait).
+6. **Mac** : profil Mac App Store + certificat Mac Installer Distribution à créer, puis archive macOS dans le workflow.
 
 Chaque phase = PR brouillon, go explicite avant fusion/publication TestFlight.
