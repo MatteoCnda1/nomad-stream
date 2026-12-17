@@ -23,6 +23,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var player: MusicPlayer { .shared }
     private var library: MusicLibrary { .shared }
     private var maxItems: Int { max(CPListTemplate.maximumItemCount, 12) }
+    /// Pochettes d'une rangée d'images (CarPlay en affiche 8 au plus).
+    private static let rowImageCount = 8
 
     // MARK: Connexion
 
@@ -95,7 +97,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             sections.append(CPListSection(items: [resume]))
         }
 
-        let recents = Array(library.recents.prefix(CPListImageRowItem.maximumNumberOfGridImages))
+        let recents = Array(library.recents.prefix(Self.rowImageCount))
         if !recents.isEmpty {
             let row = CPListImageRowItem(text: "Récemment écoutés", images: recents.map { _ in Self.placeholder })
             row.listImageRowHandler = { [weak self] _, index, done in
@@ -129,7 +131,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         }
 
         if let albums = hubs?.recentMusic, !albums.isEmpty {
-            let shown = Array(albums.prefix(CPListImageRowItem.maximumNumberOfGridImages))
+            let shown = Array(albums.prefix(Self.rowImageCount))
             let row = CPListImageRowItem(text: "Ajoutés récemment", images: shown.map { _ in Self.placeholder })
             row.listImageRowHandler = { [weak self] _, index, done in
                 if shown.indices.contains(index) { self?.pushAlbum(shown[index]) }
