@@ -95,7 +95,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             sections.append(CPListSection(items: [resume]))
         }
 
-        let recents = Array(library.recents.prefix(CPListImageRowItem.maximumImageCount))
+        let recents = Array(library.recents.prefix(CPListImageRowItem.maximumNumberOfGridImages))
         if !recents.isEmpty {
             let row = CPListImageRowItem(text: "Récemment écoutés", images: recents.map { _ in Self.placeholder })
             row.listImageRowHandler = { [weak self] _, index, done in
@@ -129,7 +129,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         }
 
         if let albums = hubs?.recentMusic, !albums.isEmpty {
-            let shown = Array(albums.prefix(CPListImageRowItem.maximumImageCount))
+            let shown = Array(albums.prefix(CPListImageRowItem.maximumNumberOfGridImages))
             let row = CPListImageRowItem(text: "Ajoutés récemment", images: shown.map { _ in Self.placeholder })
             row.listImageRowHandler = { [weak self] _, index, done in
                 if shown.indices.contains(index) { self?.pushAlbum(shown[index]) }

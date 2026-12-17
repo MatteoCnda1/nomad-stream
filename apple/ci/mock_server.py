@@ -5,6 +5,7 @@ Données inventées et déterministes : artistes, albums, pistes, playlists, fil
 Images : dégradés générés à la volée (PNG). Audio : silence (WAV).
 Usage : python3 mock_server.py 8765
 """
+import functools
 import hashlib
 import io
 import json
@@ -112,17 +113,21 @@ def genres():
     return out
 
 
+@functools.lru_cache(maxsize=512)
 def png(width, height, seed):
-    """Dégradé diagonal entre deux couleurs tirées du chemin de l'image."""
+    """Dégradé diagonal entre deux couleurs tirées du chemin de l'image (240 px au plus : l'appli agrandit)."""
+    scale = min(1.0, 240 / max(width, height, 1))
+    width, height = max(1, int(width * scale)), max(1, int(height * scale))
     h = hashlib.sha1(seed.encode()).digest()
     c1, c2 = h[0:3], h[3:6]
-    w, ht = min(width, 600), min(height, 600)
+    w, ht = width, height
+    cell = max(8, int(40 * scale))
     rows = bytearray()
     for y in range(ht):
         rows.append(0)
         for x in range(w):
             t = (x / w + y / ht) / 2
-            band = 0.12 if ((x // 40 + y // 40) % 2 == 0 and h[6] % 2) else 0
+            band = 0.12 if ((x // cell + y // cell) % 2 == 0 and h[6] % 2) else 0
             rows += bytes(min(255, int(c1[i] * (1 - t) + c2[i] * t + band * 255)) for i in range(3))
 
     def chunk(tag, data):
@@ -212,6 +217,27 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def send_range(self, body, ctype):
+        """Réponse 206 si le client demande un morceau (AVPlayer lit l'audio par plages)."""
+        m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+        if not m:
+            self.send_response(200)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
+        start = int(m.group(1)) if m.group(1) else max(0, len(body) - int(m.group(2) or 0))
+        end = min(int(m.group(2)), len(body) - 1) if m.group(1) and m.group(2) else len(body) - 1
+        part = body[start:end + 1]
+        self.send_response(206)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Range", f"bytes {start}-{end}/{len(body)}")
+        self.send_header("Content-Length", str(len(part)))
+        self.end_headers()
+        self.wfile.write(part)
+
     def handle_any(self, method):
         url = urlparse(self.path)
         query = parse_qs(url.query)
@@ -223,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, png(int(query.get("width", ["300"])[0]), int(query.get("height", ["300"])[0]), seed),
                              "image/png")
         if url.path == "/api/stream/audio":
-            return self.send(200, SILENCE, "audio/wav")
+            return self.send_range(SILENCE, "audio/wav")
         data = route(method, url.path, query)
         if data is None:
             return self.send(404, b'{"error":"Introuvable"}', "application/json")

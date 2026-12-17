@@ -70,6 +70,8 @@ final class MusicPlayer {
     private var lastReport = Date.distantPast
     private var lastSave = Date.distantPast
     private var sleepTask: Task<Void, Never>?
+    /// Titres illisibles d'affilée (réseau coupé…).
+    private var failures = 0
 
     private init() {
         player.automaticallyWaitsToMinimizeStalling = true
@@ -331,9 +333,20 @@ final class MusicPlayer {
         let item = AVPlayerItem(asset: asset)
         statusObservation = item.observe(\.status) { [weak self] item, _ in
             Task { @MainActor in
-                guard let self, item === self.player.currentItem, item.status == .failed else { return }
-                // Titre illisible : on passe au suivant plutôt que de bloquer la file
-                self.next()
+                guard let self, item === self.player.currentItem else { return }
+                if item.status == .readyToPlay { self.failures = 0 }
+                guard item.status == .failed else { return }
+                // Titre illisible : on passe au suivant, mais sans dévider toute la file si le serveur est injoignable
+                self.failures += 1
+                if self.failures >= 3 || !self.hasNext {
+                    self.failures = 0
+                    self.player.pause()
+                    self.isPlaying = false
+                    self.changed()
+                    MusicLibrary.shared.toast = "Lecture impossible : serveur injoignable ?"
+                } else {
+                    self.next()
+                }
             }
         }
         position = offset

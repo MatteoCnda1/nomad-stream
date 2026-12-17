@@ -36,8 +36,8 @@ struct SearchView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Parcourir tout").font(.title3.bold())
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                    ForEach(genres) { g in
-                        NavigationLink(value: MusicRoute.genre(g)) { GenreTile(genre: g) }
+                    ForEach(Array(genres.enumerated()), id: \.element.id) { i, g in
+                        NavigationLink(value: MusicRoute.genre(g)) { GenreTile(genre: g, color: Theme.tint(index: i)) }
                             .buttonStyle(.plain)
                     }
                 }
@@ -110,10 +110,11 @@ struct SearchView: View {
 /// Tuile d'un genre : couleur, nom, pochette inclinée dans le coin.
 struct GenreTile: View {
     let genre: MusicGenre
+    var color: Color?
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Theme.tint(for: genre.name)
+            color ?? Theme.tint(for: genre.name)
             Text(genre.name)
                 .font(.headline.weight(.heavy))
                 .foregroundStyle(.white)

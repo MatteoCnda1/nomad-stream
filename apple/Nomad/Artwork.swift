@@ -14,15 +14,19 @@ enum Theme {
 
     /// Couleur stable tirée d'un texte (mix par genre, playlists sans pochette).
     static func tint(for text: String) -> Color {
-        let palette: [Color] = [
-            Color(red: 0.86, green: 0.15, blue: 0.16), Color(red: 0.12, green: 0.53, blue: 0.40),
-            Color(red: 0.55, green: 0.24, blue: 0.75), Color(red: 0.91, green: 0.46, blue: 0.10),
-            Color(red: 0.12, green: 0.42, blue: 0.80), Color(red: 0.80, green: 0.20, blue: 0.52),
-            Color(red: 0.30, green: 0.55, blue: 0.16), Color(red: 0.62, green: 0.38, blue: 0.20),
-        ]
         let hash = text.unicodeScalars.reduce(5381) { ($0 &* 33 &+ Int($1.value)) & 0x7fffffff }
         return palette[hash % palette.count]
     }
+
+    /// Couleur par position (grille « Parcourir tout » : pas deux voisines identiques).
+    static func tint(index: Int) -> Color { palette[index % palette.count] }
+
+    static let palette: [Color] = [
+        Color(red: 0.86, green: 0.15, blue: 0.16), Color(red: 0.12, green: 0.53, blue: 0.40),
+        Color(red: 0.55, green: 0.24, blue: 0.75), Color(red: 0.91, green: 0.46, blue: 0.10),
+        Color(red: 0.12, green: 0.42, blue: 0.80), Color(red: 0.80, green: 0.20, blue: 0.52),
+        Color(red: 0.30, green: 0.55, blue: 0.16), Color(red: 0.62, green: 0.38, blue: 0.20),
+    ]
 }
 
 extension Image {

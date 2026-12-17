@@ -306,15 +306,23 @@ struct GenreMixArt: View {
 
     var body: some View {
         Cover(path: genre.covers?.first, placeholder: "guitars", corner: 0)
-            .overlay(alignment: .bottomLeading) {
-                ZStack(alignment: .bottomLeading) {
-                    LinearGradient(colors: [.clear, Theme.tint(for: genre.name).opacity(0.95)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 70)
-                    Text("Mix \(genre.name)")
-                        .font(.headline.weight(.heavy))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                        .padding(10)
+            .overlay {
+                GeometryReader { geo in
+                    // Bandeau « Mix … » seulement quand la place le permet (pas dans les petites vignettes)
+                    if geo.size.width >= 100 {
+                        ZStack(alignment: .bottomLeading) {
+                            LinearGradient(colors: [.clear, Theme.tint(for: genre.name).opacity(0.95)], startPoint: .top, endPoint: .bottom)
+                                .frame(height: geo.size.height * 0.45)
+                            Text("Mix \(genre.name)")
+                                .font(.headline.weight(.heavy))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                                .padding(10)
+                        }
+                        .frame(width: geo.size.width, height: geo.size.height, alignment: .bottomLeading)
+                    } else {
+                        Theme.tint(for: genre.name).opacity(0.35)
+                    }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 4))
