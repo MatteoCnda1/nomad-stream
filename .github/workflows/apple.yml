@@ -44,6 +44,49 @@ jobs:
               CODE_SIGNING_ALLOWED=NO -quiet
           done
 
+  # Captures d'écran : appli Debug dans le simulateur, branchée sur un faux serveur (apple/ci/mock_server.py),
+  # un écran par lancement (-demoScreen). Les images sont jointes au lancement (artefact « captures »).
+  screenshots:
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler pour le simulateur
+        working-directory: apple
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devs = [d for rt, ds in json.load(sys.stdin)["devices"].items() if "iOS" in rt for d in ds]
+          pro = [d for d in devs if d["name"].startswith("iPhone") and d["name"].endswith("Pro")]
+          print((pro or [d for d in devs if d["name"].startswith("iPhone")])[-1]["udid"])')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcodebuild build -project Nomad.xcodeproj -scheme Nomad -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO -quiet
+          xcrun simctl install "$UDID" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Nomad.app"
+      - name: Captures d'écran
+        run: |
+          python3 apple/ci/mock_server.py 8765 &
+          sleep 1
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 \
+            --cellularBars 4 --wifiBars 3 || true
+          mkdir -p "$RUNNER_TEMP/captures"
+          for screen in home music library album artist playlist genre nowplaying queue search; do
+            xcrun simctl terminate "$UDID" com.matteocnda.nomad 2>/dev/null || true
+            xcrun simctl launch "$UDID" com.matteocnda.nomad -serverURL http://localhost:8765 \
+              -profileId p_000000000001 -demoScreen "$screen" >/dev/null
+            sleep 7
+            xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/captures/$screen.png" >/dev/null
+          done
+          ls -l "$RUNNER_TEMP/captures"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: captures
+          path: ${{ runner.temp }}/captures
+
   testflight:
     if: github.event_name != 'pull_request' && vars.APPLE_UPLOAD_ENABLED == 'true'
     runs-on: macos-26

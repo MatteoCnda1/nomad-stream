@@ -52,6 +52,7 @@ struct RootView: View {
             case .ready: MainView()
             }
         }
+        .modifier(MusicPresentation())
         .task {
             await session.start()
             DownloadManager.shared.resume()
@@ -80,7 +81,8 @@ struct UnreachableView: View {
                     }
                 }
             }
-            .withMiniPlayer()
+            .musicDestinations()
         }
+        .withMiniPlayer()
     }
 }

@@ -72,7 +72,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
                 Task { @MainActor in
                     let enc = g.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? g.id
                     guard let mix: GenreMix = try? await API.shared.get("/api/music/genres/\(enc)/mix", query: ["limit": "100"]) else { return }
-                    MusicPlayer.shared.play(mix.items, title: g.name)
+                    MusicPlayer.shared.play(mix.items, context: PlayContext(kind: .genre, ref: g.id, title: g.name, image: g.covers?.first))
                     self.showNowPlaying()
                 }
             }
@@ -97,13 +97,13 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     @MainActor private func pushTracks(_ tracks: [MediaItem], title: String) {
         let shuffle = CPListItem(text: "Lecture aléatoire", detailText: "\(tracks.count) titres", image: UIImage(systemName: "shuffle"))
         shuffle.handler = { [weak self] _, done in
-            MusicPlayer.shared.shuffle(tracks, title: title)
+            MusicPlayer.shared.shufflePlay(tracks)
             self?.showNowPlaying()
             done()
         }
         let rows = tracks.prefix(maxItems - 1).enumerated().map { i, t in
             item(text: t.displayTitle, detail: t.grandparentTitle, image: nil) { [weak self] in
-                MusicPlayer.shared.play(tracks, startAt: i, title: title)
+                MusicPlayer.shared.play(tracks, startAt: i)
                 self?.showNowPlaying()
             }
         }

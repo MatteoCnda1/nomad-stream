@@ -52,6 +52,17 @@ struct MediaItem: Codable, Identifiable, Hashable {
         return year.map(String.init)
     }
 
+    /// Album d'une piste, artiste d'une piste ou d'un album : le serveur ne renvoie pas leurs
+    /// identifiants, mais les chemins d'images Plex les contiennent (/library/metadata/<id>/thumb/…).
+    var albumId: String? { isTrack ? Self.metadataId(in: parentThumb) : nil }
+    var artistId: String? { isTrack ? Self.metadataId(in: grandparentThumb) : isAlbum ? Self.metadataId(in: parentThumb) : nil }
+
+    private static func metadataId(in imagePath: String?) -> String? {
+        guard let imagePath, let decoded = imagePath.removingPercentEncoding,
+              let range = decoded.range(of: #"/library/metadata/(\d+)/"#, options: .regularExpression) else { return nil }
+        return decoded[range].split(separator: "/").dropFirst(2).first.map(String.init)
+    }
+
     /// Flux audio direct d'une piste.
     var audioPath: String? {
         if let streamUrl { return streamUrl }
@@ -234,11 +245,29 @@ struct SearchResult: Decodable {
     var isEmpty: Bool { movies.isEmpty && shows.isEmpty && artists.isEmpty && albums.isEmpty && tracks.isEmpty }
 }
 
-struct Playlist: Decodable, Identifiable, Hashable {
+/// Playlist d'un profil, partagée avec l'appli web (`PUT /api/profiles/:pid/playlists/:plid`).
+struct Playlist: Codable, Identifiable, Hashable {
     let id: String
-    let title: String
-    let tracks: [MediaItem]
-    let coverArt: String?
+    var title: String
+    var description: String? = nil
+    var createdAt: Double? = nil
+    var updatedAt: Double? = nil
+    var tracks: [MediaItem]
+    var coverArt: String? = nil
+
+    var isLiked: Bool { id == MusicLibrary.likedId }
+    var totalDuration: Int { tracks.compactMap(\.duration).reduce(0, +) }
+
+    /// Jusqu'à quatre pochettes d'albums différents, pour la mosaïque.
+    var mosaic: [String] {
+        var seen = Set<String>(), out: [String] = []
+        for t in tracks {
+            guard let c = t.coverPath, seen.insert(c).inserted else { continue }
+            out.append(c)
+            if out.count == 4 { break }
+        }
+        return out
+    }
 }
 
 struct ProfileData: Decodable {

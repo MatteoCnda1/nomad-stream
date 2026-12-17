@@ -4,29 +4,19 @@ struct SearchView: View {
     @State private var query = ""
     @State private var result: SearchResult?
     @State private var error: String?
+    @State private var genres: [MusicGenre] = []
 
     var body: some View {
-        List {
-            if let error { Text(error).foregroundStyle(.red) }
-            if let result {
-                if result.isEmpty {
-                    ContentUnavailableView.search(text: query)
-                }
-                section("Films", result.movies)
-                section("Séries", result.shows)
-                section("Artistes", result.artists)
-                section("Albums", result.albums)
-                if !result.tracks.isEmpty {
-                    Section("Titres") {
-                        ForEach(Array(result.tracks.enumerated()), id: \.element.id) { i, t in
-                            TrackRow(track: t, showArtist: true) { MusicPlayer.shared.play(result.tracks, startAt: i, title: "Recherche") }
-                        }
-                    }
-                }
+        Group {
+            if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                browse
+            } else {
+                results
             }
         }
+        .background { Theme.background.ignoresSafeArea() }
         .navigationTitle("Recherche")
-        .searchable(text: $query, prompt: "Films, séries, musique…")
+        .searchable(text: $query, prompt: "Films, séries, artistes, titres…")
         .task(id: query) {
             let q = query.trimmingCharacters(in: .whitespaces)
             guard !q.isEmpty else { result = nil; return }
@@ -37,6 +27,50 @@ struct SearchView: View {
             catch let e as URLError where e.code == .cancelled {}
             catch { self.error = error.localizedDescription }
         }
+        .task { if genres.isEmpty, let g: GenreList = try? await API.shared.get("/api/music/genres") { genres = g.items } }
+    }
+
+    /// « Parcourir tout » : une tuile colorée par genre musical.
+    private var browse: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Parcourir tout").font(.title3.bold())
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(genres) { g in
+                        NavigationLink(value: MusicRoute.genre(g)) { GenreTile(genre: g) }
+                            .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    private var results: some View {
+        List {
+            if let error { Text(error).foregroundStyle(.red) }
+            if let result {
+                if result.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                }
+                section("Artistes", result.artists)
+                if !result.tracks.isEmpty {
+                    Section("Titres") {
+                        ForEach(Array(result.tracks.prefix(8).enumerated()), id: \.element.id) { i, t in
+                            TrackRow(track: t) {
+                                MusicPlayer.shared.play(result.tracks, startAt: i, context: PlayContext(kind: .search, ref: query, title: "Recherche « \(query) »"))
+                            }
+                            .listRowInsets(EdgeInsets())
+                        }
+                    }
+                }
+                section("Albums", result.albums)
+                section("Films", result.movies)
+                section("Séries", result.shows)
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
     }
 
     @ViewBuilder
@@ -45,11 +79,16 @@ struct SearchView: View {
             Section(title) {
                 ForEach(items) { item in
                     ItemLink(item: item) {
-                        HStack {
-                            Poster(path: item.posterPath, aspect: item.isArtist || item.isAlbum ? 1 : 2 / 3, placeholder: item.isArtist ? "music.mic" : item.isAlbum ? "square.stack" : "film").frame(width: 50)
-                            VStack(alignment: .leading) {
-                                Text(item.displayTitle).bold()
-                                if let s = item.subtitle { Text(s).font(.caption).foregroundStyle(.secondary) }
+                        HStack(spacing: 12) {
+                            if item.isArtist || item.isAlbum {
+                                Cover(path: item.posterPath, placeholder: item.isArtist ? "music.mic" : "square.stack", circle: item.isArtist)
+                                    .frame(width: 56, height: 56)
+                            } else {
+                                Poster(path: item.posterPath).frame(width: 40)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.displayTitle).font(.body).lineLimit(1)
+                                Text(kind(item)).font(.subheadline).foregroundStyle(Theme.secondaryText).lineLimit(1)
                             }
                             Spacer()
                         }
@@ -58,5 +97,35 @@ struct SearchView: View {
                 }
             }
         }
+    }
+
+    private func kind(_ item: MediaItem) -> String {
+        if item.isArtist { return "Artiste" }
+        if item.isAlbum { return ["Album", item.parentTitle].compactMap { $0 }.joined(separator: " · ") }
+        if item.isShow { return ["Série", item.year.map(String.init)].compactMap { $0 }.joined(separator: " · ") }
+        return ["Film", item.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// Tuile d'un genre : couleur, nom, pochette inclinée dans le coin.
+struct GenreTile: View {
+    let genre: MusicGenre
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Theme.tint(for: genre.name)
+            Text(genre.name)
+                .font(.headline.weight(.heavy))
+                .foregroundStyle(.white)
+                .padding(12)
+            Cover(path: genre.covers?.first, corner: 4)
+                .frame(width: 64, height: 64)
+                .rotationEffect(.degrees(25))
+                .shadow(color: .black.opacity(0.35), radius: 6, x: -2, y: 2)
+                .offset(x: 18, y: 18)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        }
+        .frame(height: 96)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }
