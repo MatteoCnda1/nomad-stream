@@ -177,12 +177,13 @@ struct SystemPlayer: UIViewControllerRepresentable {
         init(session: VideoSession) { self.session = session }
 
         @MainActor func observe() {
-            rate = session.player.observe(\.timeControlStatus, options: [.old, .new]) { [weak self] player, change in
+            let session = self.session
+            rate = session.player.observe(\.timeControlStatus, options: [.old, .new]) { player, change in
                 guard change.oldValue != change.newValue else { return }
                 let playing = player.timeControlStatus == .playing
                 let paused = player.timeControlStatus == .paused
                 guard playing || paused else { return }
-                Task { @MainActor in self?.session.playStateChanged(playing: playing) }
+                Task { @MainActor in session.playStateChanged(playing: playing) }
             }
         }
 
