@@ -36,7 +36,7 @@ struct PlayContext: Codable, Hashable, Identifiable {
 @MainActor @Observable
 final class MusicLibrary {
     static let shared = MusicLibrary()
-    static let likedId = "pl_liked"
+    nonisolated static let likedId = "pl_liked"
 
     private(set) var playlists: [Playlist] = []
     private(set) var liked = Playlist(id: likedId, title: "Titres likés", tracks: [])
