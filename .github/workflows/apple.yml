@@ -7,6 +7,8 @@
 # APPLE_DEVICES ("Nom=UDID;Nom=UDID", enregistrés automatiquement).
 # Signature manuelle : secrets APPLE_DIST_P12 (base64), APPLE_DIST_P12_PASSWORD, APPLE_PROFILE (base64 du
 # profil App Store « Nomad App Store 2 ») ; certificat et clé gardés dans ~/.config/nomad-apple.
+# Mac (optionnel) : APPLE_MAC_PROFILE (base64 du profil « Nomad Mac App Store »), APPLE_INSTALLER_P12
+# (certificat Mac Installer Distribution, même mot de passe que APPLE_DIST_P12).
 # Dépôt public : runners macOS gratuits. Les secrets ne sont jamais exposés aux PR (job build sans secret).
 name: Apple
 
@@ -70,6 +72,8 @@ jobs:
           P12: ${{ secrets.APPLE_DIST_P12 }}
           P12_PASSWORD: ${{ secrets.APPLE_DIST_P12_PASSWORD }}
           PROFILE: ${{ secrets.APPLE_PROFILE }}
+          MAC_PROFILE: ${{ secrets.APPLE_MAC_PROFILE }}
+          INSTALLER_P12: ${{ secrets.APPLE_INSTALLER_P12 }}
         run: |
           KC="$RUNNER_TEMP/signing.keychain-db"; KCPASS=$(uuidgen)
           security create-keychain -p "$KCPASS" "$KC"
@@ -77,18 +81,25 @@ jobs:
           security unlock-keychain -p "$KCPASS" "$KC"
           echo "$P12" | base64 -d > "$RUNNER_TEMP/asc/dist.p12"
           security import "$RUNNER_TEMP/asc/dist.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          # Mac : certificat d'installeur (signature du .pkg envoyé à App Store Connect)
+          if [ -n "$INSTALLER_P12" ]; then
+            echo "$INSTALLER_P12" | base64 -d > "$RUNNER_TEMP/asc/installer.p12"
+            security import "$RUNNER_TEMP/asc/installer.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/productbuild -T /usr/bin/security
+          fi
           security set-key-partition-list -S apple-tool:,apple: -k "$KCPASS" "$KC" >/dev/null
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
           for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
             mkdir -p "$dir"; echo "$PROFILE" | base64 -d > "$dir/nomad-appstore.mobileprovision"
+            if [ -n "$MAC_PROFILE" ]; then echo "$MAC_PROFILE" | base64 -d > "$dir/nomad-mac-appstore.provisionprofile"; fi
           done
-          security find-identity -v -p codesigning "$KC"
+          security find-identity -v "$KC"
       - name: Archiver et envoyer sur TestFlight
         working-directory: apple
         env:
           KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ISSUER: ${{ secrets.ASC_ISSUER_ID }}
           TEAM: ${{ vars.APPLE_TEAM_ID }}
+          MAC_PROFILE: ${{ secrets.APPLE_MAC_PROFILE }}
         run: |
           # Xcode 26+ exigé par App Store Connect (SDK iOS 26) : le plus récent installé
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
@@ -96,19 +107,25 @@ jobs:
           BUILD=$(( 100 + ${{ github.run_number }} ))
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/asc/key.p8"
                 -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER")
-          for plat in iOS; do  # macOS : nécessite un Mac enregistré (à venir)
+          PLATFORMS="iOS"
+          [ -n "$MAC_PROFILE" ] && PLATFORMS="iOS macOS"  # Mac : profil Mac App Store et certificat d'installeur requis
+          for plat in $PLATFORMS; do
+            if [ "$plat" = macOS ]; then PROFILE_NAME="Nomad Mac App Store"; EXPORT=ci/ExportOptions-macOS.plist
+            else PROFILE_NAME="Nomad App Store 2"; EXPORT=ci/ExportOptions.plist; fi
+            echo "::group::$plat"
             xcodebuild archive -project Nomad.xcodeproj -scheme Nomad -configuration Release \
               -destination "generic/platform=$plat" -archivePath "$RUNNER_TEMP/Nomad-$plat.xcarchive" \
               DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGN_STYLE=Manual \
-              CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="Nomad App Store 2" -quiet
+              CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" -quiet
             xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Nomad-$plat.xcarchive" \
-              -exportOptionsPlist ci/ExportOptions.plist -exportPath "$RUNNER_TEMP/export-$plat" "${AUTH[@]}"
+              -exportOptionsPlist "$EXPORT" -exportPath "$RUNNER_TEMP/export-$plat" "${AUTH[@]}"
+            echo "::endgroup::"
           done
       - name: Diagnostic de signature
         if: failure()
         run: |
           for a in "$RUNNER_TEMP"/*.xcarchive; do
-            app="$a/Products/Applications/Nomad.app"
+            app="$a/Products/Applications/Nomad.app"; [ -d "$app" ] || continue
             codesign -dvvv "$app" 2>&1 | grep -vE "^(Hash|CandidateCDHash|CDHash)" || true
             codesign -d --entitlements - "$app" 2>&1 || true
           done
