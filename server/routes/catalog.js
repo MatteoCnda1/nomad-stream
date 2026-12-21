@@ -4,6 +4,13 @@ import express from "express";
 import { SECTIONS, PLEX_WEB_PROFILE, plexClientId, fetchPlex, formatMediaItem, formatListItem, formatTrack, episodesAfter, creditsStart } from "../plex.js";
 import { isNumericId } from "../validate.js";
 import { partMissing, preferExistingMedia } from "../availability.js";
+import { SHOW_KINDS, matchesKind } from "../anime.js";
+import { arcTableFor, assignArcs } from "../arcs.js";
+
+// Séries demandées à Plex pour les rangées de l'accueil : assez pour remplir à la fois
+// « Séries récentes » et « Animés récents » (12 chacune) quand l'un des deux domine les ajouts
+const RECENT_SHOWS_FETCH = 48;
+const RECENT_MAX = 12;
 
 // Sans `availability` (tests, passerelle sans accès aux fichiers) : rien n'est masqué
 const NO_FILTER = { filter: async (items) => items, hiddenMovieCount: async () => 0 };
@@ -38,6 +45,41 @@ export function catalogRoutes({ plex, cache, availability = NO_FILTER, progress 
       };
       cache.set(cacheKey, result, ttl);
       res.json(result);
+    } catch (error) {
+      res.status(500).json({ error: error.message });
+    }
+  };
+
+  // Toute la bibliothèque de séries dans l'ordre `sort` (Cache 60s), pour les listes filtrées
+  // (animés, séries) : Plex ne connaît pas cette règle, on filtre et on pagine ici. Environ 200
+  // séries : une seule requête, partagée par les demandes simultanées.
+  const pendingShows = new Map();
+  const allShows = (sort) => {
+    const cacheKey = `shows_all_${sort}`;
+    const cached = cache.get(cacheKey);
+    if (cached) return Promise.resolve(cached);
+    if (pendingShows.has(cacheKey)) return pendingShows.get(cacheKey);
+    const pending = plexFetch(`/library/sections/${SECTIONS.shows}/all?type=2&sort=${encodeURIComponent(sort)}`)
+      .then((data) => {
+        const items = (data.MediaContainer?.Metadata || []).map(formatListItem);
+        cache.set(cacheKey, items, 60);
+        return items;
+      })
+      .finally(() => pendingShows.delete(cacheKey));
+    pendingShows.set(cacheKey, pending);
+    return pending;
+  };
+
+  // Séries ou animés seulement (?kind=series|anime), paginés après le filtre
+  const showsByKind = async (req, res) => {
+    const { kind } = req.query;
+    if (!SHOW_KINDS.has(kind)) return res.status(400).json({ error: "kind invalide (anime ou series)" });
+    const offset = Math.max(0, parseInt(req.query.offset) || 0);
+    const limit = Math.max(0, parseInt(req.query.limit) || 30);
+    const sort = req.query.sort || "titleSort:asc";
+    try {
+      const matching = (await allShows(sort)).filter((show) => matchesKind(show, kind));
+      res.json({ items: matching.slice(offset, offset + limit), offset, limit, totalSize: matching.length });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }
@@ -84,17 +126,21 @@ export function catalogRoutes({ plex, cache, availability = NO_FILTER, progress 
         plexFetch(`/library/sections/${SECTIONS.movies}/recentlyAdded?X-Plex-Container-Start=0&X-Plex-Container-Size=12`),
         // recentlyAdded renvoie des épisodes pour une bibliothèque de séries : on demande les séries
         // elles-mêmes, triées par date d'ajout de leur dernier épisode
-        plexFetch(`/library/sections/${SECTIONS.shows}/all?type=2&sort=episode.addedAt:desc&X-Plex-Container-Start=0&X-Plex-Container-Size=12`),
+        plexFetch(`/library/sections/${SECTIONS.shows}/all?type=2&sort=episode.addedAt:desc&X-Plex-Container-Start=0&X-Plex-Container-Size=${RECENT_SHOWS_FETCH}`),
         plexFetch(`/library/sections/${SECTIONS.music}/recentlyAdded?X-Plex-Container-Start=0&X-Plex-Container-Size=12`),
       ]);
 
       const items = (r, max) =>
         r.status === "fulfilled" ? (r.value.MediaContainer?.Metadata || []).slice(0, max).map(formatMediaItem) : [];
 
+      const shows = items(showsRes, RECENT_SHOWS_FETCH);
       const result = {
         onDeck: await availability.filter(items(onDeckRes)),
         recentMovies: await availability.filter(items(moviesRes)),
-        recentShows: items(showsRes, 12),
+        // Animés et séries mêlés, comme avant : appli télé et appli Apple
+        recentShows: shows.slice(0, RECENT_MAX),
+        recentSeries: shows.filter((show) => matchesKind(show, "series")).slice(0, RECENT_MAX),
+        recentAnime: shows.filter((show) => matchesKind(show, "anime")).slice(0, RECENT_MAX),
         recentMusic: items(musicRes),
       };
       cache.set("api_hubs", result, 30);
@@ -107,8 +153,10 @@ export function catalogRoutes({ plex, cache, availability = NO_FILTER, progress 
   // 3. Films (Cache 60s)
   router.get("/api/movies", sectionList("movies", SECTIONS.movies, 60, 30));
 
-  // 4. Séries (Cache 60s)
-  router.get("/api/shows", sectionList("shows", SECTIONS.shows, 60, 30));
+  // 4. Séries (Cache 60s). Sans `kind`, toute la bibliothèque, animés compris (appli télé,
+  // appli Apple) ; avec `kind`, les séries ou les animés seulement.
+  const allShowsList = sectionList("shows", SECTIONS.shows, 60, 30);
+  router.get("/api/shows", (req, res) => (req.query.kind === undefined ? allShowsList(req, res) : showsByKind(req, res)));
 
   // 5. Détail d'une Série avec ses Saisons et Épisodes (Cache 120s)
   router.get("/api/shows/:id", async (req, res) => {
@@ -120,12 +168,14 @@ export function catalogRoutes({ plex, cache, availability = NO_FILTER, progress 
 
     try {
       const [showData, seasonsData, episodesData] = await Promise.all([
-        plexFetch(`/library/metadata/${showId}`),
+        // includeGuids : identifiant TheTVDB de la série, pour ses arcs (arcs.js)
+        plexFetch(`/library/metadata/${showId}?includeGuids=1`),
         plexFetch(`/library/metadata/${showId}/children`),
         plexFetch(`/library/metadata/${showId}/allLeaves`),
       ]);
 
-      const show = formatMediaItem(showData.MediaContainer?.Metadata?.[0]);
+      const rawShow = showData.MediaContainer?.Metadata?.[0];
+      const show = formatMediaItem(rawShow);
       const seasons = (seasonsData.MediaContainer?.Metadata || []).map((s) => ({
         id: s.ratingKey,
         key: s.key,
@@ -134,12 +184,18 @@ export function catalogRoutes({ plex, cache, availability = NO_FILTER, progress 
         episodeCount: s.leafCount,
         thumb: s.thumb ? `/api/image?path=${encodeURIComponent(s.thumb)}&width=300&height=450` : show.thumb,
       }));
-      const episodes = await availability.filter((episodesData.MediaContainer?.Metadata || []).map(formatMediaItem));
+      let episodes = await availability.filter((episodesData.MediaContainer?.Metadata || []).map(formatMediaItem));
+
+      // Série rangée par arcs (One Piece) : arc de chaque épisode et liste des arcs présents
+      const arcTable = arcTableFor(rawShow);
+      let arcs;
+      if (arcTable) ({ episodes, arcs } = assignArcs(arcTable, episodes));
 
       const result = {
         show,
         seasons,
         episodes,
+        ...(arcs && { arcs }),
       };
       cache.set(cacheKey, result, 120);
       res.json(result);

@@ -54,6 +54,53 @@ export const EPISODES_400 = [
   Media: [{ container: "mp4", Part: [{ id: id + 10, key: `/library/parts/${id + 10}/file.mp4`, file: `/media/Series/${id}.mp4` }] }],
 }));
 
+// Bibliothèque de séries (section 2) : séries et animés mêlés, comme chez Plex
+const show = (id, title, { genres = [], countries = [], guid } = {}) => ({
+  ratingKey: String(id),
+  key: `/library/metadata/${id}/children`,
+  type: "show",
+  title,
+  thumb: `/library/metadata/${id}/thumb/1700000000`,
+  Genre: genres.map((tag) => ({ tag })),
+  Country: countries.map((tag) => ({ tag })),
+  ...(guid && { Guid: [{ id: guid }] }),
+});
+const USA = ["United States of America"];
+export const SHOWS = [
+  show(500, "One Piece", { genres: ["Animation", "Action"], countries: ["Japan"], guid: "tvdb://81797" }),
+  show(510, "Breaking Bad", { genres: ["Drame"], countries: USA }),
+  show(511, "Frieren", { genres: ["Animation", "Aventure"], countries: ["Japan"] }),
+  show(512, "Star Wars: Visions", { genres: ["Anime", "Science-Fiction"], countries: USA }),
+  show(513, "Alice in Borderland", { genres: ["Drame", "Thriller"], countries: ["Japan"] }),
+  show(514, "Fiche incomplète", { countries: ["Japan"] }),
+  show(515, "One Piece (2023)", { genres: ["Action"], countries: USA, guid: "tvdb://392276" }),
+];
+// Épisodes d'une série : [saison, numéro] ; One Piece en ordre absolu (saison 1), plus une
+// « saison 14 » parasite d'un épisode, comme chez nous
+const showEpisodes = (showId, list) =>
+  list.map(([season, index], i) => ({
+    ratingKey: String(showId * 10 + i),
+    key: `/library/metadata/${showId * 10 + i}`,
+    type: "episode",
+    title: `Épisode ${index}`,
+    grandparentRatingKey: String(showId),
+    parentIndex: season,
+    index,
+    duration: 1_400_000,
+  }));
+export const SHOW_EPISODES = {
+  500: showEpisodes(500, [[1, 1], [1, 3], [1, 4], [1, 518], [1, 1155], [1, 1156], [14, 1]]),
+  515: showEpisodes(515, [[1, 1], [1, 2]]),
+};
+const seasonsOf = (showId) =>
+  [...new Set(SHOW_EPISODES[showId].map((e) => e.parentIndex))].map((n) => ({
+    ratingKey: `${showId}${n}`,
+    type: "season",
+    title: `Saison ${n}`,
+    index: n,
+    leafCount: SHOW_EPISODES[showId].filter((e) => e.parentIndex === n).length,
+  }));
+
 // Bibliothèque musicale : artistes (type 8), albums (9) et titres (10)
 const artist = (id, title, genres = [], similar = []) => ({
   ratingKey: String(id),
@@ -133,7 +180,19 @@ function respond(url, res) {
     });
   }
   if (p === "/library/sections/1/all") return json({ totalSize: 2, Metadata: [movie(1, "Alpha"), movie(2, "Bravo")] });
-  if (p === "/library/sections/2/all") return json({ totalSize: 0, Metadata: [] });
+  if (p === "/library/sections/2/all") {
+    // Tri par titre décroissant : liste inversée ; pagination comme Plex
+    const sorted = url.searchParams.get("sort") === "titleSort:desc" ? [...SHOWS].reverse() : SHOWS;
+    const start = Number(url.searchParams.get("X-Plex-Container-Start") || 0);
+    const size = Number(url.searchParams.get("X-Plex-Container-Size") || sorted.length);
+    return json({ totalSize: SHOWS.length, Metadata: sorted.slice(start, start + size) });
+  }
+  const showMatch = p.match(/^\/library\/metadata\/(\d+)(\/children|\/allLeaves)?$/);
+  if (showMatch && SHOW_EPISODES[showMatch[1]]) {
+    const [, id, sub] = showMatch;
+    if (!sub) return json({ Metadata: [SHOWS.find((s) => s.ratingKey === id)] });
+    return json({ Metadata: sub === "/children" ? seasonsOf(id) : SHOW_EPISODES[id] });
+  }
   if (p === "/library/sections/5/all") {
     const items = MUSIC[url.searchParams.get("type")] || MUSIC[8];
     return json({ totalSize: items.length, Metadata: items });
