@@ -89,6 +89,60 @@ def video(i, kind):
     return item
 
 
+ANIME = ["L'Archipel", "Lames d'ombre", "Cité céleste", "Esprit renard", "Mecha Zéro", "Pluie de pétales",
+         "Le Onzième Sceau", "Kaze no Michi"]
+# Animé rangé par arcs (comme One Piece sur le vrai serveur) : début de chaque arc et titre
+ARCS = [(1, "Le départ"), (13, "La tempête"), (31, "L'île céleste")]
+
+
+def show_item(i, anime):
+    if not anime:
+        item = video(i, "show")
+        item.update(anime=False, genres=["Drame"])
+        return item
+    rid = 6101 + i
+    return {"id": str(rid), "key": f"/library/metadata/{rid}", "type": "show", "title": ANIME[i % len(ANIME)],
+            "year": 2010 + i, "summary": "Un animé inventé pour les captures d'écran.", "anime": True,
+            "genres": ["Animation", "Anime"], "thumb": thumb("thumb", rid, 300, 450), "art": thumb("art", rid, 960, 540)}
+
+
+def episode(show, season, n, arc=None):
+    rid = 100000 + int(show["id"]) % 1000 * 10000 + season * 100 + n
+    ep = {"id": str(rid), "key": f"/library/metadata/{rid}", "type": "episode", "title": f"Épisode {n}",
+          "seasonNumber": season, "episodeNumber": n, "durationMinutes": 24, "duration": 1440000,
+          "thumb": thumb("thumb", rid, 320, 180), "grandparentTitle": show["title"], "showId": show["id"],
+          "grandparentThumb": show["thumb"], "anime": show.get("anime", False)}
+    if arc:
+        ep["arc"] = {"number": arc[0], "title": arc[1]}
+    return ep
+
+
+def show_detail(show_id):
+    rid = int(show_id)
+    anime = rid >= 6101
+    show = show_item(rid - (6101 if anime else 6001), anime)
+    if not anime:
+        seasons = [{"id": f"{rid}{n}", "title": f"Saison {n}", "seasonNumber": n, "episodeCount": 8} for n in (1, 2)]
+        eps = [episode(show, n, k) for n in (1, 2) for k in range(1, 9)]
+        eps[10].update(viewOffset=600000, progressPercent=40)
+        return {"show": show, "seasons": seasons, "episodes": eps}
+    # 40 épisodes en ordre absolu dans la saison 1, plus une « Season 14 » parasite hors arcs
+    arc_of = lambda n: [a for a in ARCS if a[0] <= n][-1]
+    eps = [episode(show, 1, k, (ARCS.index(arc_of(k)) + 1, arc_of(k)[1])) for k in range(1, 41)]
+    eps[33].update(viewOffset=600000, progressPercent=40)
+    eps += [episode(show, 14, k) for k in (1, 2)]
+    arcs = []
+    for i, (start, title) in enumerate(ARCS):
+        count = sum(1 for e in eps if e.get("arc", {}).get("number") == i + 1)
+        arc = {"number": i + 1, "title": title, "from": start, "episodeCount": count}
+        if i + 1 < len(ARCS):
+            arc["to"] = ARCS[i + 1][0] - 1
+        arcs.append(arc)
+    seasons = [{"id": f"{rid}1", "title": "Saison 1", "seasonNumber": 1, "episodeCount": 40},
+               {"id": f"{rid}14", "title": "Season 14", "seasonNumber": 14, "episodeCount": 2}]
+    return {"show": show, "seasons": seasons, "episodes": eps, "arcs": arcs}
+
+
 def playlists():
     t = all_tracks()
     return [
@@ -160,13 +214,25 @@ def route(method, path, query):
     if method == "PUT" and path.startswith(f"/api/profiles/{PID}/playlists/"):
         return {}
     if path == "/api/hubs":
-        return {"onDeck": [video(i, "movie") for i in range(3)], "recentMovies": [video(i, "movie") for i in range(8)],
-                "recentShows": [video(i, "show") for i in range(8)],
+        series = [show_item(i, False) for i in range(8)]
+        anime = [show_item(i, True) for i in range(8)]
+        on_deck = show_detail("6101")["episodes"][33]
+        return {"onDeck": [on_deck] + [video(i, "movie") for i in range(3)],
+                "recentMovies": [video(i, "movie") for i in range(8)],
+                "recentShows": [x for pair in zip(series, anime) for x in pair][:12],
+                "recentSeries": series, "recentAnime": anime,
                 "recentMusic": [album_item(a, 0) for a in range(8)]}
-    if path in ("/api/movies", "/api/shows"):
-        kind = "movie" if path == "/api/movies" else "show"
-        items = [video(i, kind) for i in range(10)]
+    if path == "/api/movies":
+        items = [video(i, "movie") for i in range(10)]
         return {"items": items, "offset": 0, "limit": 60, "totalSize": len(items)}
+    if path == "/api/shows":
+        kind = query.get("kind", [None])[0]
+        items = ([show_item(i, False) for i in range(10)] if kind != "anime" else []) + \
+                ([show_item(i, True) for i in range(len(ANIME))] if kind != "series" else [])
+        return {"items": items, "offset": 0, "limit": 60, "totalSize": len(items)}
+    m = re.fullmatch(r"/api/shows/(\d+)", path)
+    if m and (6001 <= int(m.group(1)) < 6011 or 6101 <= int(m.group(1)) < 6101 + len(ANIME)):
+        return show_detail(m.group(1))
     if path == "/api/music/artists":
         off = int(query.get("offset", ["0"])[0])
         items = [artist_item(i) for i in range(len(ARTISTS))][off:]

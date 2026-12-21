@@ -1,47 +1,72 @@
 import SwiftUI
 
-struct MainView: View {
-    enum Tab: Hashable { case home, movies, shows, music, search }
+/// Onglets de l'appli (comme la barre latérale de l'appli web : séries et animés à part).
+enum MainTab: Hashable { case home, movies, shows, anime, music, search }
 
+struct MainView: View {
     @Environment(Session.self) private var session
-    @State private var tab: Tab = .home
+    @State private var tab: MainTab = .home
     @State private var musicPath = NavigationPath()
+    @State private var animePath = NavigationPath()
     @State private var router = MusicRouter.shared
 
     var body: some View {
-        TabView(selection: $tab) {
-            NavigationStack { HomeView().musicDestinations() }
-                .withMiniPlayer()
-                .tabItem { Label("Accueil", systemImage: "house") }
-                .tag(Tab.home)
-            NavigationStack { LibraryView(kind: .movies).musicDestinations() }
-                .withMiniPlayer()
-                .tabItem { Label("Films", systemImage: "film") }
-                .tag(Tab.movies)
-            NavigationStack { LibraryView(kind: .shows).musicDestinations() }
-                .withMiniPlayer()
-                .tabItem { Label("Séries", systemImage: "tv") }
-                .tag(Tab.shows)
-            NavigationStack(path: $musicPath) { MusicHomeView().musicDestinations() }
-                .withMiniPlayer()
-                .tabItem { Label("Musique", systemImage: "music.note") }
-                .tag(Tab.music)
-            NavigationStack { SearchView().musicDestinations() }
-                .withMiniPlayer()
-                .tabItem { Label("Recherche", systemImage: "magnifyingglass") }
-                .tag(Tab.search)
+        tabs
+            // Album, artiste… demandés depuis un menu ou le lecteur : ouverts dans l'onglet Musique
+            .onChange(of: router.request) { _, route in
+                guard let route else { return }
+                tab = .music
+                musicPath.append(route)
+                router.request = nil
+            }
+            .task(id: session.profile?.id) { await MusicLibrary.shared.refresh() }
+            #if DEBUG
+            .task { await Demo.run(tab: $tab, musicPath: $musicPath, animePath: $animePath) }
+            #endif
+    }
+
+    /// iOS 18 et plus : onglet Recherche à part (rôle « search », bouton séparé de la barre depuis
+    /// iOS 26), ce qui laisse la place aux cinq autres sur iPhone. Avant : six onglets classiques.
+    @ViewBuilder private var tabs: some View {
+        if #available(iOS 18, macOS 15, *) {
+            TabView(selection: $tab) {
+                Tab("Accueil", systemImage: "house", value: MainTab.home) { home }
+                Tab("Films", systemImage: "film", value: MainTab.movies) { library(.movies) }
+                Tab("Séries", systemImage: "tv", value: MainTab.shows) { library(.shows) }
+                Tab("Animés", systemImage: "sparkles", value: MainTab.anime) { anime }
+                Tab("Musique", systemImage: "music.note", value: MainTab.music) { music }
+                Tab("Recherche", systemImage: "magnifyingglass", value: MainTab.search, role: .search) { search }
+            }
+        } else {
+            TabView(selection: $tab) {
+                home.tabItem { Label("Accueil", systemImage: "house") }.tag(MainTab.home)
+                library(.movies).tabItem { Label("Films", systemImage: "film") }.tag(MainTab.movies)
+                library(.shows).tabItem { Label("Séries", systemImage: "tv") }.tag(MainTab.shows)
+                anime.tabItem { Label("Animés", systemImage: "sparkles") }.tag(MainTab.anime)
+                music.tabItem { Label("Musique", systemImage: "music.note") }.tag(MainTab.music)
+                search.tabItem { Label("Recherche", systemImage: "magnifyingglass") }.tag(MainTab.search)
+            }
         }
-        // Album, artiste… demandés depuis un menu ou le lecteur : ouverts dans l'onglet Musique
-        .onChange(of: router.request) { _, route in
-            guard let route else { return }
-            tab = .music
-            musicPath.append(route)
-            router.request = nil
-        }
-        .task(id: session.profile?.id) { await MusicLibrary.shared.refresh() }
-        #if DEBUG
-        .task { await Demo.run(tab: $tab, musicPath: $musicPath) }
-        #endif
+    }
+
+    private var home: some View {
+        NavigationStack { HomeView().musicDestinations() }.withMiniPlayer()
+    }
+
+    private func library(_ kind: LibraryView.Kind) -> some View {
+        NavigationStack { LibraryView(kind: kind).musicDestinations() }.withMiniPlayer()
+    }
+
+    private var anime: some View {
+        NavigationStack(path: $animePath) { LibraryView(kind: .anime).musicDestinations() }.withMiniPlayer()
+    }
+
+    private var music: some View {
+        NavigationStack(path: $musicPath) { MusicHomeView().musicDestinations() }.withMiniPlayer()
+    }
+
+    private var search: some View {
+        NavigationStack { SearchView().musicDestinations() }.withMiniPlayer()
     }
 }
 
@@ -85,7 +110,7 @@ struct ProfileMenu: View {
 enum Demo {
     static var screen: String? { UserDefaults.standard.string(forKey: "demoScreen") }
 
-    static func run(tab: Binding<MainView.Tab>, musicPath: Binding<NavigationPath>) async {
+    static func run(tab: Binding<MainTab>, musicPath: Binding<NavigationPath>, animePath: Binding<NavigationPath>) async {
         guard let screen else { return }
         let library = MusicLibrary.shared
         let player = MusicPlayer.shared
@@ -114,6 +139,10 @@ enum Demo {
         switch screen {
         case "home": tab.wrappedValue = .home
         case "search": tab.wrappedValue = .search
+        case "anime": tab.wrappedValue = .anime
+        case "arcs":
+            tab.wrappedValue = .anime
+            animePath.wrappedValue.append(ShowRoute(id: "6101"))
         case "nowplaying", "queue":
             tab.wrappedValue = .music
             player.showsFullPlayer = true

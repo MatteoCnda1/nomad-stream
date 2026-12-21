@@ -27,9 +27,14 @@ struct MediaItem: Codable, Identifiable, Hashable {
     var partKey: String? = nil
     var partId: String? = nil
     var streamUrl: String? = nil
+    /// Série animée (serveur ≥ PR #119 ; absent sur un serveur plus ancien).
+    var anime: Bool? = nil
+    /// Arc narratif d'un épisode (One Piece : rangé en ordre absolu, une seule saison).
+    var arc: EpisodeArc? = nil
 
     var displayTitle: String { title ?? "Sans titre" }
     var isShow: Bool { type == "show" }
+    var isAnime: Bool { anime == true }
     var isEpisode: Bool { type == "episode" }
     var isMovie: Bool { type == "movie" }
     var isVideo: Bool { isMovie || isEpisode }
@@ -99,6 +104,8 @@ struct MediaItem: Codable, Identifiable, Hashable {
         partKey = try c.flexString(.partKey)
         partId = try c.flexString(.partId)
         streamUrl = try c.flexString(.streamUrl)
+        anime = try? c.decodeIfPresent(Bool.self, forKey: .anime)
+        arc = try? c.decodeIfPresent(EpisodeArc.self, forKey: .arc)
     }
 
     init(id: String, title: String?) {
@@ -178,7 +185,11 @@ struct MediaDetail: Decodable {
 struct Hubs: Decodable {
     let onDeck: [MediaItem]?
     let recentMovies: [MediaItem]?
+    /// Séries et animés mêlés (tous les serveurs).
     let recentShows: [MediaItem]?
+    /// Séries seules et animés seuls (serveur ≥ PR #119).
+    let recentSeries: [MediaItem]?
+    let recentAnime: [MediaItem]?
     let recentMusic: [MediaItem]?
 }
 
@@ -212,6 +223,24 @@ struct ShowDetail: Decodable {
     let show: MediaItem
     let seasons: [Season]
     let episodes: [MediaItem]
+    /// Arcs présents (seulement pour une série rangée par arcs, comme One Piece).
+    let arcs: [ShowArc]?
+}
+
+struct EpisodeArc: Codable, Hashable {
+    let number: Int
+    let title: String
+}
+
+/// Arc d'une série : épisodes absolus `from` à `to` (`to` absent pour l'arc en cours).
+struct ShowArc: Decodable, Hashable, Identifiable {
+    let number: Int
+    let title: String
+    let from: Int
+    let to: Int?
+    let episodeCount: Int
+
+    var id: Int { number }
 }
 
 struct ArtistDetail: Decodable {

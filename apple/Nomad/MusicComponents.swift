@@ -37,7 +37,13 @@ extension View {
             case .library: MusicLibraryView()
             }
         }
+        .navigationDestination(for: ShowRoute.self) { ShowView(showId: $0.id) }
     }
+}
+
+/// Fiche d'une série ou d'un animé ouverte par chemin de navigation.
+struct ShowRoute: Hashable {
+    let id: String
 }
 
 // MARK: Ligne de titre

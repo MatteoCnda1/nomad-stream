@@ -102,7 +102,7 @@ struct SearchView: View {
     private func kind(_ item: MediaItem) -> String {
         if item.isArtist { return "Artiste" }
         if item.isAlbum { return ["Album", item.parentTitle].compactMap { $0 }.joined(separator: " · ") }
-        if item.isShow { return ["Série", item.year.map(String.init)].compactMap { $0 }.joined(separator: " · ") }
+        if item.isShow { return [item.isAnime ? "Animé" : "Série", item.year.map(String.init)].compactMap { $0 }.joined(separator: " · ") }
         return ["Film", item.year.map(String.init)].compactMap { $0 }.joined(separator: " · ")
     }
 }

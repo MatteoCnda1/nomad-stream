@@ -112,24 +112,56 @@ struct DownloadVideoButton: View {
 
 struct ShowView: View {
     let showId: String
+    @Environment(PlayerPresenter.self) private var presenter
     @State private var detail: ShowDetail?
-    @State private var season: Int?
+    @State private var group: EpisodeGroup?
     @State private var error: String?
+
+    /// Épisodes rangés par arc (One Piece) ou par saison.
+    enum EpisodeGroup: Hashable {
+        case arc(Int)
+        case season(Int)
+    }
+
+    struct GroupOption: Hashable {
+        let group: EpisodeGroup
+        let label: String
+    }
 
     var body: some View {
         List {
             if let detail {
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 10) {
                         Poster(path: detail.show.art ?? detail.show.thumb, aspect: 16 / 9)
+                        let meta = [detail.show.isAnime ? "Animé" : "Série", detail.show.year.map(String.init),
+                                    detail.show.genres?.prefix(2).joined(separator: ", ")]
+                            .compactMap { $0 }.filter { !$0.isEmpty }
+                        Text(meta.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+                        if let next = nextEpisode(detail) {
+                            let resume = (next.progressPercent ?? 0) > 0
+                            Button { presenter.play(next) } label: {
+                                Label("\(resume ? "Reprendre" : "Lecture") · \(code(next, arcs: detail.arcs != nil))", systemImage: "play.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                        }
                         if let s = detail.show.summary, !s.isEmpty { Text(s).font(.callout) }
                     }
                 }
-                Picker("Saison", selection: $season) {
-                    ForEach(detail.seasons) { s in Text(s.title ?? "Saison \(s.seasonNumber ?? 0)").tag(s.seasonNumber) }
+                let groups = groups(detail)
+                if groups.count > 1 {
+                    Section {
+                        Picker(detail.arcs == nil ? "Saison" : "Arc", selection: $group) {
+                            ForEach(groups, id: \.self) { g in Text(g.label).tag(Optional(g.group)) }
+                        }
+                        .pickerStyle(.menu)
+                        if let range = rangeText(detail) { Text(range).font(.caption).foregroundStyle(.secondary) }
+                    }
                 }
                 Section {
-                    ForEach(detail.episodes.filter { $0.seasonNumber == season }) { ep in
+                    ForEach(episodes(detail)) { ep in
                         ItemLink(item: ep) {
                             HStack {
                                 Poster(path: ep.thumb, aspect: 16 / 9).frame(width: 120)
@@ -152,14 +184,64 @@ struct ShowView: View {
         }
         .navigationTitle(detail?.show.displayTitle ?? "")
         .task { if detail == nil { await load() } }
+        // Fin de lecture : progression et épisode suivant à jour
+        .onChange(of: presenter.request == nil) { _, closed in if closed { Task { await load() } } }
+    }
+
+    /// Arcs d'abord (« Arc 1 · Romance Dawn (3) »), puis les saisons qui gardent des épisodes hors arc
+    /// (épisodes spéciaux, saison parasite) ; sans arcs, les saisons comme avant.
+    private func groups(_ d: ShowDetail) -> [GroupOption] {
+        var list = (d.arcs ?? []).map { a in
+            GroupOption(group: .arc(a.number), label: "Arc \(a.number) · \(a.title) (\(a.episodeCount))")
+        }
+        for s in d.seasons {
+            let n = s.seasonNumber ?? 0
+            guard d.episodes.contains(where: { $0.arc == nil && $0.seasonNumber == n }) else { continue }
+            list.append(GroupOption(group: .season(n), label: s.title ?? "Saison \(n)"))
+        }
+        return list
+    }
+
+    private func episodes(_ d: ShowDetail) -> [MediaItem] {
+        switch group {
+        case .arc(let n): d.episodes.filter { $0.arc?.number == n }
+        case .season(let n): d.episodes.filter { $0.arc == nil && $0.seasonNumber == n }
+        case nil: d.episodes
+        }
+    }
+
+    private func groupOf(_ ep: MediaItem) -> EpisodeGroup {
+        if let arc = ep.arc { return .arc(arc.number) }
+        return .season(ep.seasonNumber ?? 0)
+    }
+
+    /// Épisodes 1 à 3, ou « à partir de » pour l'arc en cours.
+    private func rangeText(_ d: ShowDetail) -> String? {
+        guard case .arc(let n) = group, let arc = d.arcs?.first(where: { $0.number == n }) else { return nil }
+        if let to = arc.to { return "Épisodes \(arc.from) à \(to)" }
+        return "À partir de l'épisode \(arc.from) · arc en cours"
+    }
+
+    /// Épisode en cours, sinon le premier.
+    private func nextEpisode(_ d: ShowDetail) -> MediaItem? {
+        d.episodes.first { ($0.progressPercent ?? 0) > 0 } ?? d.episodes.first
+    }
+
+    /// « É518 » pour une série rangée par arcs (numéros absolus), « S2 · É5 » sinon.
+    private func code(_ ep: MediaItem, arcs: Bool) -> String {
+        let e = ep.episodeNumber ?? 0
+        if arcs && ep.arc != nil { return "É\(e)" }
+        return "S\(ep.seasonNumber ?? 0) · É\(e)"
     }
 
     private func load() async {
         do {
             let d: ShowDetail = try await API.shared.get("/api/shows/\(showId)")
             detail = d
-            season = d.episodes.first(where: { ($0.progressPercent ?? 0) > 0 })?.seasonNumber ?? d.seasons.first?.seasonNumber
+            if group == nil || !groups(d).contains(where: { $0.group == group }) {
+                group = nextEpisode(d).map(groupOf) ?? groups(d).first?.group
+            }
             error = nil
-        } catch { self.error = error.localizedDescription }
+        } catch { if detail == nil { self.error = error.localizedDescription } }
     }
 }

@@ -1,9 +1,23 @@
 import SwiftUI
 
 struct LibraryView: View {
-    enum Kind { case movies, shows
+    enum Kind { case movies, shows, anime
         var path: String { self == .movies ? "/api/movies" : "/api/shows" }
-        var title: String { self == .movies ? "Films" : "Séries" }
+        var title: String {
+            switch self {
+            case .movies: "Films"
+            case .shows: "Séries"
+            case .anime: "Animés"
+            }
+        }
+        /// Séries et animés séparés (un serveur plus ancien ignore `kind` et renvoie tout).
+        var query: [String: String] {
+            switch self {
+            case .movies: [:]
+            case .shows: ["kind": "series"]
+            case .anime: ["kind": "anime"]
+            }
+        }
     }
 
     let kind: Kind
@@ -51,9 +65,9 @@ struct LibraryView: View {
         guard !loading, items.count < total else { return }
         loading = true; defer { loading = false }
         do {
-            let page: Page = try await API.shared.get(kind.path, query: [
+            let page: Page = try await API.shared.get(kind.path, query: kind.query.merging([
                 "offset": "\(items.count)", "limit": "\(pageSize)", "sort": sort,
-            ])
+            ]) { $1 })
             items += page.items.filter { new in !items.contains { $0.id == new.id } }
             total = page.items.isEmpty ? items.count : page.totalSize
             error = nil
