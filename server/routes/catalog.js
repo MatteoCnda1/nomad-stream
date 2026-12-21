@@ -85,6 +85,16 @@ export function catalogRoutes({ plex, cache, availability = NO_FILTER, progress 
     }
   };
 
+  // Épisodes de « Continuer la lecture » : animé ou non selon leur série (filtre de l'accueil,
+  // fiche ouverte dans le bon onglet). Liste des séries indisponible : rien n'est indiqué.
+  const markAnimeEpisodes = async (items) => {
+    if (!items.some((i) => i.type === "episode" && i.showId)) return items;
+    const shows = await allShows("titleSort:asc").catch(() => null);
+    if (!shows) return items;
+    const anime = new Set(shows.filter((show) => show.anime).map((show) => show.id));
+    return items.map((i) => (i.type === "episode" && i.showId ? { ...i, anime: anime.has(i.showId) } : i));
+  };
+
   // 1. Statut & Infos du serveur (Cache 15s)
   router.get("/api/status", async (req, res) => {
     const cached = cache.get("api_status");
@@ -115,7 +125,7 @@ export function catalogRoutes({ plex, cache, availability = NO_FILTER, progress 
         console.warn("Continuer la lecture du profil :", e.message);
         return [];
       });
-      res.json({ ...result, onDeck });
+      res.json({ ...result, onDeck: await markAnimeEpisodes(onDeck) });
     };
     const cached = cache.get("api_hubs");
     if (cached) return send(cached);
@@ -135,7 +145,7 @@ export function catalogRoutes({ plex, cache, availability = NO_FILTER, progress 
 
       const shows = items(showsRes, RECENT_SHOWS_FETCH);
       const result = {
-        onDeck: await availability.filter(items(onDeckRes)),
+        onDeck: await markAnimeEpisodes(await availability.filter(items(onDeckRes))),
         recentMovies: await availability.filter(items(moviesRes)),
         // Animés et séries mêlés, comme avant : appli télé et appli Apple
         recentShows: shows.slice(0, RECENT_MAX),
