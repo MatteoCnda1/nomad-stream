@@ -1,5 +1,5 @@
 import React from "react";
-import { Home, Search, Clapperboard, Tv, Music, Heart, Download, Car, User, Plus } from "lucide-react";
+import { Home, Search, Clapperboard, Tv, Sparkles, Music, Heart, Download, Car, User, Plus } from "lucide-react";
 import { useWishlist } from "../context/WishlistContext";
 import { usePlaylist } from "../context/PlaylistContext";
 import { useServerStatus } from "../hooks/useServerStatus";
@@ -21,6 +21,7 @@ const NAV = [
   { id: "search", label: "Rechercher", icon: Search },
   { id: "movies", label: "Films", icon: Clapperboard },
   { id: "shows", label: "Séries", icon: Tv },
+  { id: "anime", label: "Animés", icon: Sparkles },
   { id: "music", label: "Musique", icon: Music },
   { id: "wishlist", label: "Ma liste", icon: Heart },
   { id: "downloads", label: "Téléchargements", icon: Download },

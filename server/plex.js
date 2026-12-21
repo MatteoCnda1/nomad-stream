@@ -1,5 +1,6 @@
 // Accès à Plex : adresses signées par le token, appels avec délai maximal et nouvelles
 // tentatives, et mise en forme des éléments renvoyés au client.
+import { isAnime } from "./anime.js";
 
 export const CLIENT_ID = "nomad-stream-pwa-v1";
 
@@ -181,6 +182,8 @@ export function formatMediaItem(item) {
     }),
     // Épisode : sa série, pour en ouvrir la fiche depuis « Reprendre la lecture »
     ...(isEpisode && item.grandparentRatingKey && { showId: String(item.grandparentRatingKey) }),
+    // Série : animé ou non (onglets « Séries » et « Animés », voir anime.js)
+    ...(item.type === "show" && { anime: isAnime(item) }),
     rating: item.audienceRating || item.rating || null,
     contentRating: item.contentRating,
     studio: item.studio,

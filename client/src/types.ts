@@ -17,6 +17,8 @@ export interface MediaItem {
   watched?: boolean; // film, épisode : vu en entier au moins une fois (par le profil)
   lastViewedAt?: number | null; // film, épisode : dernière lecture (ms), finie ou entamée
   showId?: string; // épisode : sa série
+  anime?: boolean; // série (et épisode de « Continuer la lecture ») : animé, onglet « Animés »
+  arc?: { number: number; title: string }; // épisode d'une série rangée par arcs (One Piece)
   rating?: number | null;
   contentRating?: string;
   studio?: string;
@@ -78,10 +80,20 @@ export interface Season {
   thumb: string | null;
 }
 
+// Arc narratif d'une série rangée par arcs plutôt que par saisons (One Piece, en ordre absolu)
+export interface Arc {
+  number: number;
+  title: string;
+  from: number; // premier épisode (numéro absolu)
+  to?: number; // dernier épisode ; absent pour l'arc en cours de diffusion
+  episodeCount: number; // épisodes présents dans la bibliothèque
+}
+
 export interface ShowDetail {
   show: MediaItem;
   seasons: Season[];
   episodes: MediaItem[];
+  arcs?: Arc[]; // présent : les épisodes se choisissent par arc et non par saison
 }
 
 export interface ArtistDetail {
@@ -122,7 +134,9 @@ export interface GenreMix {
 export interface HubData {
   onDeck: MediaItem[];
   recentMovies: MediaItem[];
-  recentShows: MediaItem[];
+  recentShows: MediaItem[]; // séries et animés mêlés
+  recentSeries?: MediaItem[]; // séries seulement (absent d'un serveur plus ancien)
+  recentAnime?: MediaItem[]; // animés seulement
   recentMusic: MediaItem[];
 }
 

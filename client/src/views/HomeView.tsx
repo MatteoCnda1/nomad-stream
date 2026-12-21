@@ -7,13 +7,13 @@ import { MusicTile, PlayGlyph, PosterCard, SectionHeader, Sk } from "../componen
 import { GenreTile, usePlayGenre } from "../components/GenreMixes";
 import { displayTitle, episodeCode, formatRuntime, resumeSubtitle } from "../utils/format";
 
-export type HomeFilter = "all" | "films" | "series" | "music";
+export type HomeFilter = "all" | "films" | "series" | "anime" | "music";
 
 interface HomeViewProps {
   filter: HomeFilter;
   onPlayMedia: (item: MediaItem) => void;
   onOpenMovie: (movieId: string) => void;
-  onOpenShow: (showId: string) => void;
+  onOpenShow: (showId: string, anime?: boolean) => void;
   onOpenAlbum: (albumId: string) => void;
   onOpenGenre: (genreId: string) => void;
   onOpenGenres: () => void;
@@ -110,24 +110,36 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const showMovies = filter === "all" || filter === "films";
   const showShows = filter === "all" || filter === "series";
+  const showAnime = filter === "all" || filter === "anime";
   const showMusic = filter === "all" || filter === "music";
 
-  const onDeck = data.onDeck.filter((i) =>
-    filter === "films" ? i.type === "movie" : filter === "series" ? i.type === "episode" : filter !== "music"
-  );
+  // Séries et animés à part ; serveur plus ancien (sans recentSeries) : toutes les séries
+  const recentSeries = data.recentSeries ?? data.recentShows;
+  const recentAnime = data.recentAnime ?? [];
 
-  // Héros : reprises en cours puis nouveautés de la catégorie
+  const onDeck = data.onDeck.filter((i) => {
+    switch (filter) {
+      case "films": return i.type === "movie";
+      case "series": return i.type === "episode" && !i.anime;
+      case "anime": return i.type === "episode" && !!i.anime;
+      case "music": return false;
+      default: return true;
+    }
+  });
+
+  // Héros : reprises en cours puis nouveautés de la catégorie (« Tout » : séries et animés
+  // mêlés, dans l'ordre des ajouts)
   const heroes = [
     ...onDeck,
     ...(showMovies ? data.recentMovies : []),
-    ...(showShows ? data.recentShows : []),
+    ...(filter === "all" ? data.recentShows : filter === "series" ? recentSeries : filter === "anime" ? recentAnime : []),
   ]
     .filter((i) => i.art || i.thumb)
     .slice(0, 4);
   const hero = filter === "music" ? undefined : heroes[Math.min(heroIndex, heroes.length - 1)];
 
   const openItem = (item: MediaItem) => {
-    if (item.type === "show") onOpenShow(item.id);
+    if (item.type === "show") onOpenShow(item.id, item.anime);
     else if (item.type === "movie" && !item.progressPercent) onOpenMovie(item.id);
     else onPlayMedia(item);
   };
@@ -137,7 +149,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     Boolean
   ) as MediaItem[];
   const openQuick = (item: MediaItem) =>
-    item.type === "album" ? onOpenAlbum(item.id) : item.type === "show" ? onOpenShow(item.id) : onOpenMovie(item.id);
+    item.type === "album" ? onOpenAlbum(item.id) : item.type === "show" ? onOpenShow(item.id, item.anime) : onOpenMovie(item.id);
 
   // Les éléments qui lanceront directement la lecture : métadonnées préchargées dès le toucher
   const willPlay = (item: MediaItem) => item.type === "episode" || (item.type === "movie" && item.progressPercent > 0);
@@ -145,8 +157,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   // Fiche d'un élément que le toucher lance : la série d'un épisode (#98), la fiche d'un film
   const detailLink = (item: MediaItem) => {
     if (item.type === "episode" && item.showId) {
-      const showId = item.showId;
-      return { label: "Voir la série", aria: `Fiche de la série ${displayTitle(item)}`, open: () => onOpenShow(showId) };
+      const { showId, anime } = item;
+      return { label: "Voir la série", aria: `Fiche de la série ${displayTitle(item)}`, open: () => onOpenShow(showId, anime) };
     }
     if (item.type === "movie") return { label: "Voir la fiche", aria: `Fiche du film ${item.title}`, open: () => onOpenMovie(item.id) };
     return null;
@@ -155,17 +167,43 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const heroBadge = (item: MediaItem) => {
     if (item.progressPercent > 0) return item.type === "episode" ? `Reprendre · ${episodeCode(item)}` : "Reprendre";
-    return item.type === "show" ? "Nouvelle série" : item.type === "episode" ? "Épisode suivant" : "Nouveau film";
+    if (item.type === "show") return item.anime ? "Nouvel animé" : "Nouvelle série";
+    return item.type === "episode" ? "Épisode suivant" : "Nouveau film";
   };
 
   const heroMeta = (item: MediaItem) =>
     [
       item.year ? String(item.year) : "",
-      item.type === "episode" ? item.title : item.type === "movie" ? formatRuntime(item.durationMinutes) : "Série",
+      item.type === "episode" ? item.title : item.type === "movie" ? formatRuntime(item.durationMinutes) : item.anime ? "Animé" : "Série",
     ].filter(Boolean);
 
   const isEmpty =
-    !hero && onDeck.length === 0 && data.recentMovies.length + data.recentShows.length + data.recentMusic.length === 0;
+    !hero &&
+    onDeck.length === 0 &&
+    (showMovies ? data.recentMovies.length : 0) +
+      (showShows ? recentSeries.length : 0) +
+      (showAnime ? recentAnime.length : 0) +
+      (showMusic ? data.recentMusic.length : 0) ===
+      0;
+
+  // Rangée d'affiches de séries ou d'animés
+  const showRow = (title: string, shows: MediaItem[], tab: "shows" | "anime", fallback: string) => (
+    <section className="mt-8">
+      <SectionHeader title={title} onAction={() => onNavigate(tab)} />
+      <div className={POSTER_ROW}>
+        {shows.slice(0, 12).map((show) => (
+          <div key={show.id} className="flex-[0_0_148px] sm:flex-[0_0_170px] lg:flex-none">
+            <PosterCard
+              img={show.thumb}
+              title={show.title}
+              meta={[show.year, show.genres[0]].filter(Boolean).join(" · ") || fallback}
+              onClick={() => onOpenShow(show.id, tab === "anime")}
+            />
+          </div>
+        ))}
+      </div>
+    </section>
+  );
 
   return (
     <div key={filter} className="anim-in pt-1">
@@ -404,23 +442,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
       )}
 
       {/* SÉRIES */}
-      {showShows && data.recentShows.length > 0 && (
-        <section className="mt-8">
-          <SectionHeader title="Dernières séries" onAction={() => onNavigate("shows")} />
-          <div className={POSTER_ROW}>
-            {data.recentShows.slice(0, 12).map((show) => (
-              <div key={show.id} className="flex-[0_0_148px] sm:flex-[0_0_170px] lg:flex-none">
-                <PosterCard
-                  img={show.thumb}
-                  title={show.title}
-                  meta={[show.year, show.genres[0]].filter(Boolean).join(" · ") || "Série"}
-                  onClick={() => onOpenShow(show.id)}
-                />
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+      {showShows && recentSeries.length > 0 && showRow("Séries récentes", recentSeries, "shows", "Série")}
+
+      {/* ANIMÉS */}
+      {showAnime && recentAnime.length > 0 && showRow("Animés récents", recentAnime, "anime", "Animé")}
 
       {isEmpty && (
         <p className="py-20 text-center text-muted">Rien à afficher dans cette catégorie pour le moment.</p>

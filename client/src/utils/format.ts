@@ -8,6 +8,8 @@ export function displayTitle(item: MediaItem): string {
 
 export function episodeCode(item: MediaItem): string {
   if (item.seasonNumber == null || item.episodeNumber == null) return "";
+  // Série rangée par arcs (ordre absolu) : la saison n'a pas de sens
+  if (item.arc) return `É${item.episodeNumber}`;
   return `S${item.seasonNumber} · É${item.episodeNumber}`;
 }
 

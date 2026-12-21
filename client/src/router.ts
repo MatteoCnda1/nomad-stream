@@ -4,19 +4,19 @@
 // l'adresse : « retour » les ferme avant de quitter la page.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type Tab = "home" | "movies" | "shows" | "music" | "wishlist" | "account" | "downloads" | "car" | "search";
+export type Tab = "home" | "movies" | "shows" | "anime" | "music" | "wishlist" | "account" | "downloads" | "car" | "search";
 export type MusicSection = "genres" | "playlists";
 
 export interface Route {
   tab: Tab;
   movieId?: string;
-  showId?: string;
+  showId?: string; // fiche d'une série (onglet Séries ou Animés)
   albumId?: string;
   artistId?: string;
   playlistId?: string;
   genreId?: string; // mix d'un genre (#50)
   musicSection?: MusicSection; // onglet de la musique (absent = Artistes)
-  sort?: string; // tri des listes Films / Séries (absent = tri par défaut)
+  sort?: string; // tri des listes Films / Séries / Animés (absent = tri par défaut)
   q?: string; // recherche
 }
 
@@ -24,6 +24,7 @@ const TAB_PATHS: Record<Tab, string> = {
   home: "/",
   movies: "/films",
   shows: "/series",
+  anime: "/animes",
   music: "/musique",
   wishlist: "/ma-liste",
   account: "/compte",
@@ -54,6 +55,8 @@ export function parseRoute(pathname: string, search = ""): Route {
       return sub ? { tab: "movies", movieId: id(sub) } : { tab: "movies", sort };
     case "series":
       return sub ? { tab: "shows", showId: id(sub) } : { tab: "shows", sort };
+    case "animes":
+      return sub ? { tab: "anime", showId: id(sub) } : { tab: "anime", sort };
     case "musique":
       if (sub === "album") return { tab: "music", albumId: id(arg) };
       if (sub === "artiste") return { tab: "music", artistId: id(arg) };
@@ -87,6 +90,8 @@ export function routePath(r: Route): string {
       return r.movieId ? `/films/${e(r.movieId)}` : withQuery("/films", { tri: r.sort });
     case "shows":
       return r.showId ? `/series/${e(r.showId)}` : withQuery("/series", { tri: r.sort });
+    case "anime":
+      return r.showId ? `/animes/${e(r.showId)}` : withQuery("/animes", { tri: r.sort });
     case "music":
       if (r.albumId) return `/musique/album/${e(r.albumId)}`;
       if (r.artistId) return `/musique/artiste/${e(r.artistId)}`;
