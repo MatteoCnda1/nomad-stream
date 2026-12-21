@@ -4,7 +4,7 @@ import express from "express";
 import { SECTIONS, PLEX_WEB_PROFILE, plexClientId, fetchPlex, formatMediaItem, formatListItem, formatTrack, episodesAfter, creditsStart } from "../plex.js";
 import { isNumericId } from "../validate.js";
 import { partMissing, preferExistingMedia } from "../availability.js";
-import { SHOW_KINDS, matchesKind } from "../anime.js";
+import { SHOW_KINDS, matchesKind, isAnime, genreKind } from "../anime.js";
 import { arcTableFor, assignArcs } from "../arcs.js";
 
 // Séries demandées à Plex pour les rangées de l'accueil : assez pour remplir à la fois
@@ -53,6 +53,41 @@ export function catalogRoutes({ plex, cache, availability = NO_FILTER, progress 
   // Toute la bibliothèque de séries dans l'ordre `sort` (Cache 60s), pour les listes filtrées
   // (animés, séries) : Plex ne connaît pas cette règle, on filtre et on pagine ici. Environ 200
   // séries : une seule requête, partagée par les demandes simultanées.
+  // Séries ayant le genre « Animation » ou « Anime », genres complets (la liste /all les tronque,
+  // voir anime.js) : filtre de genre de Plex, 3 requêtes, cache 5 min. Échec : null (règle de repli).
+  let pendingGenres = null;
+  const genreSets = () => {
+    const cached = cache.get("show_genre_sets");
+    if (cached) return Promise.resolve(cached);
+    if (pendingGenres) return pendingGenres;
+    pendingGenres = (async () => {
+      const dirs = (await plexFetch(`/library/sections/${SECTIONS.shows}/genre?type=2`)).MediaContainer?.Directory || [];
+      const sets = { animation: new Set(), anime: new Set() };
+      for (const d of dirs) {
+        const kind = genreKind(d.title);
+        if (!kind) continue;
+        const data = await plexFetch(`/library/sections/${SECTIONS.shows}/all?type=2&genre=${encodeURIComponent(d.key)}`);
+        for (const m of data.MediaContainer?.Metadata || []) sets[kind].add(String(m.ratingKey));
+      }
+      cache.set("show_genre_sets", sets, 300);
+      return sets;
+    })()
+      .catch((e) => {
+        console.warn("Genres des séries :", e.message);
+        return null;
+      })
+      .finally(() => (pendingGenres = null));
+    return pendingGenres;
+  };
+  // Séries Plex brutes → mises en forme, `anime` calculé avec les genres complets
+  const formatShows = async (raw, format) => {
+    const sets = await genreSets();
+    return raw.map((item) => {
+      const formatted = format(item);
+      return formatted && item.type === "show" ? { ...formatted, anime: isAnime(item, sets) } : formatted;
+    });
+  };
+
   const pendingShows = new Map();
   const allShows = (sort) => {
     const cacheKey = `shows_all_${sort}`;
@@ -60,8 +95,8 @@ export function catalogRoutes({ plex, cache, availability = NO_FILTER, progress 
     if (cached) return Promise.resolve(cached);
     if (pendingShows.has(cacheKey)) return pendingShows.get(cacheKey);
     const pending = plexFetch(`/library/sections/${SECTIONS.shows}/all?type=2&sort=${encodeURIComponent(sort)}`)
-      .then((data) => {
-        const items = (data.MediaContainer?.Metadata || []).map(formatListItem);
+      .then(async (data) => {
+        const items = await formatShows(data.MediaContainer?.Metadata || [], formatListItem);
         cache.set(cacheKey, items, 60);
         return items;
       })
@@ -143,7 +178,10 @@ export function catalogRoutes({ plex, cache, availability = NO_FILTER, progress 
       const items = (r, max) =>
         r.status === "fulfilled" ? (r.value.MediaContainer?.Metadata || []).slice(0, max).map(formatMediaItem) : [];
 
-      const shows = items(showsRes, RECENT_SHOWS_FETCH);
+      const shows =
+        showsRes.status === "fulfilled"
+          ? await formatShows((showsRes.value.MediaContainer?.Metadata || []).slice(0, RECENT_SHOWS_FETCH), formatMediaItem)
+          : [];
       const result = {
         onDeck: await markAnimeEpisodes(await availability.filter(items(onDeckRes))),
         recentMovies: await availability.filter(items(moviesRes)),
@@ -185,7 +223,7 @@ export function catalogRoutes({ plex, cache, availability = NO_FILTER, progress 
       ]);
 
       const rawShow = showData.MediaContainer?.Metadata?.[0];
-      const show = formatMediaItem(rawShow);
+      const [show] = await formatShows([rawShow], formatMediaItem);
       const seasons = (seasonsData.MediaContainer?.Metadata || []).map((s) => ({
         id: s.ratingKey,
         key: s.key,

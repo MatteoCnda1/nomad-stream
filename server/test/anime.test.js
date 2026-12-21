@@ -31,6 +31,16 @@ describe("animé ou série (unitaire)", () => {
     assert.equal(isAnime(show(undefined, ["Japan"])), true);
   });
 
+  test("genres complets de Plex (filtre de genre) : la liste tronquée ne trompe pas", () => {
+    const sets = { animation: new Set(["7"]), anime: new Set(["8"]) };
+    const raw = (id, genres, countries) => ({ ...show(genres, countries), ratingKey: id });
+    assert.equal(isAnime(raw("7", ["Drame", "Guerre"], ["Japan"]), sets), true, "86 Eighty Six");
+    assert.equal(isAnime(raw("9", ["Drame", "Thriller"], ["Japan"]), sets), false, "Alice in Borderland");
+    assert.equal(isAnime(raw("8", ["Science-Fiction"], ["United States of America"]), sets), true, "genre Anime caché");
+    assert.equal(isAnime(raw("7", ["Animation"], ["United States of America"]), sets), false, "dessin animé américain");
+    assert.equal(isAnime(raw("9", [], ["Japan"]), sets), true, "fiche incomplète");
+  });
+
   test("série japonaise en prises de vue réelles : série", () => {
     assert.equal(isAnime(show(["Drame", "Thriller"], ["Japan"])), false);
   });
@@ -68,16 +78,16 @@ describe("listes et accueil", () => {
 
   test("sans kind : toute la bibliothèque, comme avant (télé, Apple)", async () => {
     const { body } = await get("/api/shows?limit=30");
-    assert.equal(body.totalSize, 7);
-    assert.equal(body.items.length, 7);
+    assert.equal(body.totalSize, 8);
+    assert.equal(body.items.length, 8);
     assert.ok(body.items.every((s) => typeof s.anime === "boolean"));
   });
 
   test("kind=anime : les animés seulement, total filtré", async () => {
     const { status, body } = await get("/api/shows?kind=anime");
     assert.equal(status, 200);
-    assert.deepEqual(titles(body.items), ["One Piece", "Frieren", "Star Wars: Visions", "Fiche incomplète"]);
-    assert.equal(body.totalSize, 4);
+    assert.deepEqual(titles(body.items), ["One Piece", "Frieren", "Star Wars: Visions", "Fiche incomplète", "86 Eighty Six"]);
+    assert.equal(body.totalSize, 5, "86 Eighty Six : Animation absent de la liste, trouvé par le filtre de genre");
   });
 
   test("kind=series : le reste, pagination après le filtre, tri transmis à Plex", async () => {
@@ -95,8 +105,8 @@ describe("listes et accueil", () => {
 
   test("accueil : séries récentes et animés récents à part, recentShows inchangé", async () => {
     const { body } = await get("/api/hubs");
-    assert.equal(body.recentShows.length, 7);
+    assert.equal(body.recentShows.length, 8);
     assert.deepEqual(titles(body.recentSeries), ["Breaking Bad", "Alice in Borderland", "One Piece (2023)"]);
-    assert.deepEqual(titles(body.recentAnime), ["One Piece", "Frieren", "Star Wars: Visions", "Fiche incomplète"]);
+    assert.deepEqual(titles(body.recentAnime), ["One Piece", "Frieren", "Star Wars: Visions", "Fiche incomplète", "86 Eighty Six"]);
   });
 });
