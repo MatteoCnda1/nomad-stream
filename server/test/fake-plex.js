@@ -55,7 +55,8 @@ export const EPISODES_400 = [
 }));
 
 // Bibliothèque de séries (section 2) : séries et animés mêlés, comme chez Plex
-const show = (id, title, { genres = [], countries = [], guid } = {}) => ({
+// `fullGenres` : genres complets, quand la liste /all n'en montre que les premiers (comme Plex)
+const show = (id, title, { genres = [], countries = [], guid, fullGenres } = {}) => ({
   ratingKey: String(id),
   key: `/library/metadata/${id}/children`,
   type: "show",
@@ -64,7 +65,9 @@ const show = (id, title, { genres = [], countries = [], guid } = {}) => ({
   Genre: genres.map((tag) => ({ tag })),
   Country: countries.map((tag) => ({ tag })),
   ...(guid && { Guid: [{ id: guid }] }),
+  _fullGenres: fullGenres || genres,
 });
+const GENRE_KEYS = { 110: "Animation", 601: "Anime", 20: "Drame" };
 const USA = ["United States of America"];
 export const SHOWS = [
   show(500, "One Piece", { genres: ["Animation", "Action"], countries: ["Japan"], guid: "tvdb://81797" }),
@@ -74,6 +77,8 @@ export const SHOWS = [
   show(513, "Alice in Borderland", { genres: ["Drame", "Thriller"], countries: ["Japan"] }),
   show(514, "Fiche incomplète", { countries: ["Japan"] }),
   show(515, "One Piece (2023)", { genres: ["Action"], countries: USA, guid: "tvdb://392276" }),
+  // Genres tronqués dans la liste : « Animation » n'apparaît qu'avec le filtre de genre
+  show(516, "86 Eighty Six", { genres: ["Drame", "Guerre"], countries: ["Japan"], fullGenres: ["Drame", "Guerre", "Animation"] }),
 ];
 // Épisodes d'une série : [saison, numéro] ; One Piece en ordre absolu (saison 1), plus une
 // « saison 14 » parasite d'un épisode, comme chez nous
@@ -180,12 +185,17 @@ function respond(url, res) {
     });
   }
   if (p === "/library/sections/1/all") return json({ totalSize: 2, Metadata: [movie(1, "Alpha"), movie(2, "Bravo")] });
+  if (p === "/library/sections/2/genre") {
+    return json({ Directory: Object.entries(GENRE_KEYS).map(([key, title]) => ({ key, title })) });
+  }
   if (p === "/library/sections/2/all") {
-    // Tri par titre décroissant : liste inversée ; pagination comme Plex
-    const sorted = url.searchParams.get("sort") === "titleSort:desc" ? [...SHOWS].reverse() : SHOWS;
+    // Filtre de genre (genres complets) ; tri par titre décroissant : liste inversée ; pagination comme Plex
+    const genre = GENRE_KEYS[url.searchParams.get("genre")];
+    const shows = genre ? SHOWS.filter((s) => s._fullGenres.includes(genre)) : SHOWS;
+    const sorted = url.searchParams.get("sort") === "titleSort:desc" ? [...shows].reverse() : shows;
     const start = Number(url.searchParams.get("X-Plex-Container-Start") || 0);
     const size = Number(url.searchParams.get("X-Plex-Container-Size") || sorted.length);
-    return json({ totalSize: SHOWS.length, Metadata: sorted.slice(start, start + size) });
+    return json({ totalSize: shows.length, Metadata: sorted.slice(start, start + size) });
   }
   const showMatch = p.match(/^\/library\/metadata\/(\d+)(\/children|\/allLeaves)?$/);
   if (showMatch && SHOW_EPISODES[showMatch[1]]) {
