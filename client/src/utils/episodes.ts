@@ -1,5 +1,5 @@
 // Fiche d'une série : épisode proposé par le bouton principal et rangement des saisons (#98)
-import type { MediaItem, Season } from "../types";
+import type { Arc, MediaItem, Season, ShowDetail } from "../types";
 
 export type UpNextAction = "resume" | "play" | "replay";
 
@@ -42,3 +42,29 @@ export function sortSeasons(seasons: Season[]): Season[] {
 }
 
 export const seasonLabel = (season: Season) => (isSpecial(season) ? "Épisodes spéciaux" : season.title);
+
+// Groupes d'épisodes de la fiche (sélecteur) : les saisons, ou les arcs pour une série rangée
+// par arcs (One Piece). Les épisodes sans arc (autre saison, épisodes spéciaux) gardent leur
+// saison, après les arcs : aucun épisode ne devient inaccessible.
+export interface EpisodeGroup {
+  id: string; // « arc-12 », « season-1 »
+  label: string;
+  count: number;
+}
+
+export const groupOf = (ep: MediaItem) => (ep.arc ? `arc-${ep.arc.number}` : `season-${ep.seasonNumber ?? 0}`);
+
+export const arcLabel = (arc: Pick<Arc, "number" | "title">) => `Arc ${arc.number} · ${arc.title}`;
+
+export function episodeGroups(detail: ShowDetail): EpisodeGroup[] {
+  const seasons = sortSeasons(detail.seasons);
+  if (!detail.arcs?.length) {
+    return seasons.map((s) => ({ id: `season-${s.seasonNumber}`, label: seasonLabel(s), count: s.episodeCount }));
+  }
+  const arcs = detail.arcs.map((arc) => ({ id: `arc-${arc.number}`, label: arcLabel(arc), count: arc.episodeCount }));
+  const outside = seasons
+    .map((s) => ({ season: s, count: detail.episodes.filter((ep) => !ep.arc && ep.seasonNumber === s.seasonNumber).length }))
+    .filter(({ count }) => count > 0)
+    .map(({ season, count }) => ({ id: `season-${season.seasonNumber}`, label: seasonLabel(season), count }));
+  return [...arcs, ...outside];
+}

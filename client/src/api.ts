@@ -83,8 +83,12 @@ export async function fetchMovies(offset = 0, limit = 40, sort = "titleSort:asc"
   return cachedFetch(`${BASE_URL}/api/movies?offset=${offset}&limit=${limit}&sort=${encodeURIComponent(sort)}`, 60000);
 }
 
-export async function fetchShows(offset = 0, limit = 40, sort = "titleSort:asc"): Promise<{ items: MediaItem[]; totalSize: number }> {
-  return cachedFetch(`${BASE_URL}/api/shows?offset=${offset}&limit=${limit}&sort=${encodeURIComponent(sort)}`, 60000);
+// Séries (`series`) ou animés (`anime`) : une seule bibliothèque Plex, séparée par le serveur
+export type ShowKind = "series" | "anime";
+
+export async function fetchShows(offset = 0, limit = 40, sort = "titleSort:asc", kind?: ShowKind): Promise<{ items: MediaItem[]; totalSize: number }> {
+  const filter = kind ? `&kind=${kind}` : "";
+  return cachedFetch(`${BASE_URL}/api/shows?offset=${offset}&limit=${limit}&sort=${encodeURIComponent(sort)}${filter}`, 60000);
 }
 
 export async function fetchShowDetail(id: string): Promise<ShowDetail> {

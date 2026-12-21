@@ -43,6 +43,7 @@ const TITLES: Record<Tab, string> = {
   home: "Accueil",
   movies: "Films",
   shows: "Séries",
+  anime: "Animés",
   music: "Musique",
   wishlist: "Ma liste",
   account: "Compte",
@@ -143,7 +144,8 @@ const Shell: React.FC = () => {
   };
 
   const handleOpenMovie = (movieId: string) => navigate({ tab: "movies", movieId });
-  const handleOpenShow = (showId: string) => navigate({ tab: "shows", showId });
+  // Fiche d'une série, dans l'onglet Animés si on la sait animée (les deux onglets l'affichent)
+  const handleOpenShow = (showId: string, anime?: boolean) => navigate({ tab: anime ? "anime" : "shows", showId });
   const handleOpenAlbum = (albumId: string) => navigate({ tab: "music", albumId });
   const handleOpenPlaylist = (playlistId: string) => navigate({ tab: "music", playlistId });
   const handleOpenGenre = (genreId: string) => navigate({ tab: "music", genreId });
@@ -156,7 +158,7 @@ const Shell: React.FC = () => {
   const handleOpenItem = (item: MediaItem) => {
     switch (item.type) {
       case "movie": return handleOpenMovie(item.id);
-      case "show": return handleOpenShow(item.id);
+      case "show": return handleOpenShow(item.id, item.anime);
       case "episode": return handlePlayMedia(item);
       case "album": return handleOpenAlbum(item.id);
       case "artist": return handleOpenArtist(item);
@@ -169,7 +171,7 @@ const Shell: React.FC = () => {
   // Chaque frappe remplace l'entrée de la recherche : « retour » ramène à l'écran d'avant
   const handleSearchChange = (q: string) => navigate({ tab: "search", q }, { replace: tab === "search" });
 
-  const handleSortChange = (sortTab: "movies" | "shows") => (sort: string) =>
+  const handleSortChange = (sortTab: "movies" | "shows" | "anime") => (sort: string) =>
     navigate({ tab: sortTab, sort: sort === DEFAULT_SORT ? undefined : sort }, { replace: true, scroll: "top" });
 
   // Les fiches détaillées affichent leur propre en-tête plein écran sur mobile
@@ -241,19 +243,22 @@ const Shell: React.FC = () => {
               )
             )}
 
-            {tab === "shows" && (
+            {(tab === "shows" || tab === "anime") && (
               route.showId ? (
                 <ShowDetailView
                   key={route.showId}
                   showId={route.showId}
-                  onBack={() => back({ tab: "shows" })}
+                  onBack={() => back({ tab })}
+                  backLabel={tab === "anime" ? "Retour aux animés" : "Retour aux séries"}
                   onPlayMedia={handlePlayMedia}
                 />
               ) : (
                 <ShowsView
-                  onOpenShow={handleOpenShow}
+                  key={tab}
+                  kind={tab === "anime" ? "anime" : "series"}
+                  onOpenShow={(showId) => navigate({ tab, showId })}
                   sort={route.sort ?? DEFAULT_SORT}
-                  onSortChange={handleSortChange("shows")}
+                  onSortChange={handleSortChange(tab)}
                 />
               )
             )}

@@ -26,9 +26,9 @@ export const BottomNav: React.FC<BottomNavProps> = ({ currentTab, setTab }) => {
     >
       {tabs.map((tab) => {
         const Icon = tab.icon;
-        // Films et séries sont accessibles depuis l'accueil
+        // Films, séries et animés sont accessibles depuis l'accueil
         const isActive =
-          currentTab === tab.id || (tab.id === "home" && (currentTab === "movies" || currentTab === "shows"));
+          currentTab === tab.id || (tab.id === "home" && ["movies", "shows", "anime"].includes(currentTab));
         return (
           <button
             key={tab.id}

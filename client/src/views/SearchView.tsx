@@ -14,7 +14,7 @@ interface SearchViewProps {
   onClose: () => void;
   onPlayMedia: (item: MediaDetail) => void;
   onOpenMovie: (movieId: string) => void;
-  onOpenShow: (showId: string) => void;
+  onOpenShow: (showId: string, anime?: boolean) => void;
   onOpenAlbum: (albumId: string) => void;
   onOpenArtist: (artist: MediaItem) => void;
 }
@@ -134,7 +134,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
       case "artist": return onOpenArtist(item);
       case "album": return onOpenAlbum(item.id);
       case "movie": return onOpenMovie(item.id);
-      case "show": return onOpenShow(item.id);
+      case "show": return onOpenShow(item.id, item.anime);
       // Un titre touché est joué tout de suite, sans effacer la file d'attente (#60)
       case "track": return playTrack(item);
     }

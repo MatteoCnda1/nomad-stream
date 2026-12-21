@@ -1,8 +1,8 @@
 // Épisode proposé sur la fiche d'une série (#98). Lancé par « npm test » (Node lit le TypeScript).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pickUpNext, seasonLabel, sortSeasons } from "./episodes.ts";
-import type { MediaItem, Season } from "../types";
+import { episodeGroups, groupOf, pickUpNext, seasonLabel, sortSeasons } from "./episodes.ts";
+import type { MediaItem, Season, ShowDetail } from "../types";
 
 type Seen = { watched?: boolean; progress?: number; at?: number };
 const ep = (season: number, index: number, seen: Seen = {}) =>
@@ -83,4 +83,27 @@ test("saisons : les épisodes spéciaux en dernier", () => {
   const season = (n: number, title: string) => ({ id: String(n), key: "", title, seasonNumber: n, episodeCount: 1, thumb: null }) as Season;
   const sorted = sortSeasons([season(0, "Specials"), season(1, "Saison 1"), season(2, "Saison 2")]);
   assert.deepEqual(sorted.map(seasonLabel), ["Saison 1", "Saison 2", "Épisodes spéciaux"]);
+});
+
+test("groupes : les saisons, ou les arcs puis les saisons des épisodes sans arc", () => {
+  const season = (n: number, count: number) => ({ id: String(n), key: "", title: `Saison ${n}`, seasonNumber: n, episodeCount: count, thumb: null }) as Season;
+  const withArc = (e: MediaItem, number: number, title: string) => ({ ...e, arc: { number, title } });
+  const episodes = [withArc(ep(1, 1), 1, "Romance Dawn"), withArc(ep(1, 4), 2, "Orange Town"), ep(14, 1), ep(0, 1)];
+  const detail = { show: {} as MediaItem, seasons: [season(0, 1), season(1, 2), season(14, 1)], episodes } as ShowDetail;
+  assert.deepEqual(episodeGroups(detail).map((g) => [g.id, g.label, g.count]), [
+    ["season-1", "Saison 1", 2],
+    ["season-14", "Saison 14", 1],
+    ["season-0", "Épisodes spéciaux", 1],
+  ]);
+  const arcs = [
+    { number: 1, title: "Romance Dawn", from: 1, to: 3, episodeCount: 1 },
+    { number: 2, title: "Orange Town", from: 4, to: 8, episodeCount: 1 },
+  ];
+  assert.deepEqual(episodeGroups({ ...detail, arcs }).map((g) => [g.id, g.label, g.count]), [
+    ["arc-1", "Arc 1 · Romance Dawn", 1],
+    ["arc-2", "Arc 2 · Orange Town", 1],
+    ["season-14", "Saison 14", 1],
+    ["season-0", "Épisodes spéciaux", 1],
+  ]);
+  assert.deepEqual(episodes.map(groupOf), ["arc-1", "arc-2", "season-14", "season-0"]);
 });

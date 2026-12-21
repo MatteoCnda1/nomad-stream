@@ -21,6 +21,7 @@ const HOME_TABS: { id: HomeFilter; label: string }[] = [
   { id: "all", label: "Tout" },
   { id: "films", label: "Films" },
   { id: "series", label: "Séries" },
+  { id: "anime", label: "Animés" },
   { id: "music", label: "Musique" },
 ];
 

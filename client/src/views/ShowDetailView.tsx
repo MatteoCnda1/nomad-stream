@@ -1,45 +1,48 @@
 import React, { useEffect, useState } from "react";
 import { ShowDetail, MediaItem } from "../types";
 import { fetchShowDetail, prefetchMetadata, PROGRESS_SAVED } from "../api";
-import { Plus, Check } from "lucide-react";
+import { Plus, Check, ChevronDown } from "lucide-react";
 import { useWishlist } from "../context/WishlistContext";
 import { PlayGlyph, Pills } from "../components/ui";
 import { EpisodeDownloadButton } from "../components/DownloadButton";
 import { DetailHero, DetailSkeleton, ExpandableSummary, OutlineButton } from "./MovieDetailView";
 import { episodeCode, formatRuntime } from "../utils/format";
-import { pickUpNext, seasonLabel, sortSeasons, UpNextAction } from "../utils/episodes";
+import { episodeGroups, groupOf, pickUpNext, sortSeasons, UpNextAction } from "../utils/episodes";
 
 const ACTION_LABEL: Record<UpNextAction, string> = { resume: "Reprendre", play: "Regarder", replay: "Revoir" };
 
 interface ShowDetailViewProps {
   showId: string;
   onBack: () => void;
+  backLabel?: string;
   onPlayMedia: (item: MediaItem) => void;
 }
 
 export const ShowDetailView: React.FC<ShowDetailViewProps> = ({
   showId,
   onBack,
+  backLabel = "Retour aux séries",
   onPlayMedia,
 }) => {
   const [detail, setDetail] = useState<ShowDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
-  const [selectedSeasonNumber, setSelectedSeasonNumber] = useState<number>(1);
+  // Saison (« season-2 ») ou arc (« arc-12 ») affiché, voir episodeGroups
+  const [selectedGroup, setSelectedGroup] = useState<string>("season-1");
   const { isSaved, toggle } = useWishlist();
 
   useEffect(() => {
     let alive = true;
     // Ouverture, puis à chaque fin de lecture enregistrée (la fiche reste ouverte sous le lecteur) :
-    // saison de l'épisode à proposer, et préchargement de celui-ci
+    // saison (ou arc) de l'épisode à proposer, et préchargement de celui-ci
     const load = (initial: boolean) =>
       fetchShowDetail(showId)
         .then((data) => {
           if (!alive) return;
           setDetail(data);
           const next = pickUpNext(data.episodes)?.episode;
-          const season = next?.seasonNumber ?? sortSeasons(data.seasons)[0]?.seasonNumber;
-          if (season != null) setSelectedSeasonNumber(season);
+          const group = next ? groupOf(next) : episodeGroups(data)[0]?.id;
+          if (group) setSelectedGroup(group);
           setLoading(false);
           if (next) prefetchMetadata(next.id);
         })
@@ -80,7 +83,11 @@ export const ShowDetailView: React.FC<ShowDetailViewProps> = ({
   const seasons = sortSeasons(detail.seasons);
   // Les épisodes spéciaux ne comptent pas comme une saison
   const seasonCount = seasons.filter((s) => s.seasonNumber !== 0).length || seasons.length;
-  const currentEpisodes = episodes.filter((ep) => ep.seasonNumber === selectedSeasonNumber);
+  // Série rangée par arcs (One Piece) : on choisit un arc au lieu d'une saison
+  const arcs = detail.arcs?.length ? detail.arcs : null;
+  const groups = episodeGroups(detail);
+  const currentEpisodes = episodes.filter((ep) => groupOf(ep) === selectedGroup);
+  const currentArc = arcs?.find((a) => `arc-${a.number}` === selectedGroup);
   const upNext = pickUpNext(episodes);
   const nextEpisode = upNext?.episode;
   const saved = isSaved(show.id);
@@ -89,7 +96,7 @@ export const ShowDetailView: React.FC<ShowDetailViewProps> = ({
 
   return (
     <div className="anim-in">
-      <DetailHero img={show.art || show.thumb} onBack={onBack} backLabel="Retour aux séries" />
+      <DetailHero img={show.art || show.thumb} onBack={onBack} backLabel={backLabel} />
 
       <div className="lg:px-9 -mt-16 relative max-w-4xl">
         <h1 className="text-[34px] lg:text-[46px] font-bold tracking-[-0.035em] leading-none">{show.title}</h1>
@@ -97,7 +104,9 @@ export const ShowDetailView: React.FC<ShowDetailViewProps> = ({
           {show.year && <span>{show.year}</span>}
           {show.year && <span aria-hidden="true">·</span>}
           <span>
-            {seasonCount} {seasonCount > 1 ? "saisons" : "saison"}
+            {arcs
+              ? `${arcs.length} ${arcs.length > 1 ? "arcs" : "arc"}`
+              : `${seasonCount} ${seasonCount > 1 ? "saisons" : "saison"}`}
           </span>
           {show.contentRating && (
             <span className="px-1.5 py-px border border-line2 rounded-[5px] text-xs">{show.contentRating}</span>
@@ -142,20 +151,47 @@ export const ShowDetailView: React.FC<ShowDetailViewProps> = ({
 
         {show.summary && <ExpandableSummary text={show.summary} />}
 
+        {/* Arcs : une cinquantaine pour One Piece, liste déroulante plutôt qu'une rangée de pastilles */}
+        {arcs && (
+          <div className="mt-6">
+            <label htmlFor="show-arc" className="sr-only">Arc</label>
+            <div className="relative inline-block max-w-full">
+              <select
+                id="show-arc"
+                value={selectedGroup}
+                onChange={(e) => setSelectedGroup(e.target.value)}
+                className="press appearance-none max-w-full h-[42px] pl-4 pr-10 rounded-full bg-card text-fg text-sm font-medium outline-none truncate"
+              >
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.label} ({g.count})
+                  </option>
+                ))}
+              </select>
+              <ChevronDown className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" strokeWidth={2} />
+            </div>
+            {currentArc && (
+              <p className="mt-2 text-[13px] text-muted">
+                {currentArc.to ? `Épisodes ${currentArc.from} à ${currentArc.to}` : `Depuis l'épisode ${currentArc.from}`}
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Saisons */}
-        {seasons.length > 0 && (
+        {!arcs && groups.length > 0 && (
           <Pills
             label="Saisons"
             size="sm"
             className="mt-6 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0"
-            value={String(selectedSeasonNumber)}
-            onChange={(v) => setSelectedSeasonNumber(Number(v))}
-            options={seasons.map((s) => ({ id: String(s.seasonNumber), label: seasonLabel(s), count: s.episodeCount }))}
+            value={selectedGroup}
+            onChange={setSelectedGroup}
+            options={groups}
           />
         )}
 
         {/* Épisodes */}
-        <div key={selectedSeasonNumber} className="anim-in mt-5 flex flex-col gap-1">
+        <div key={selectedGroup} className="anim-in mt-5 flex flex-col gap-1">
           {currentEpisodes.map((ep) => (
             <div key={ep.id} className="lift tile group flex items-center gap-2 p-2 -mx-2 rounded-[18px]">
               <button
