@@ -157,6 +157,13 @@ def playlists():
     ]
 
 
+def wishlist():
+    """« Ma liste » : un film, une série, un animé, un album et quelques titres (comme sur le web)."""
+    t = all_tracks()
+    items = [video(1, "movie"), show_item(2, False), show_item(0, True), album_item(4, 1)] + [t[i] for i in (5, 66, 140)]
+    return [{"item": it, "savedAt": 1765000000000 - n * 3600000} for n, it in enumerate(items)]
+
+
 def genres():
     names = sorted({g for _, gs in ARTISTS for g in gs})
     out = []
@@ -210,8 +217,10 @@ def route(method, path, query):
     if path == "/api/profiles":
         return {"profiles": [{"id": PID, "name": "Démo", "color": "#e5131d"}]}
     if path == f"/api/profiles/{PID}/data":
-        return {"playlists": playlists(), "wishlist": [], "repaired": 0}
-    if method == "PUT" and path.startswith(f"/api/profiles/{PID}/playlists/"):
+        # pl_liked : titres likés des premiers builds Apple, que l'appli verse dans « Ma liste »
+        return {"playlists": playlists(), "wishlist": wishlist(), "repaired": 0}
+    if method in ("PUT", "DELETE") and (path.startswith(f"/api/profiles/{PID}/playlists/")
+                                         or path.startswith(f"/api/profiles/{PID}/wishlist/")):
         return {}
     if path == "/api/hubs":
         series = [show_item(i, False) for i in range(8)]

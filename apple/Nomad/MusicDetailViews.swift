@@ -19,6 +19,7 @@ struct AlbumView: View {
                         Cover(path: album.thumb, placeholder: "square.stack", corner: 2)
                     }
                     CollectionActions(tracks: detail.tracks, context: context) {
+                        AlbumSaveButton(album: album)
                         DownloadTracksButton(tracks: detail.tracks)
                         Menu {
                             TrackMenuItems(tracks: detail.tracks, showNavigation: false)
@@ -83,7 +84,7 @@ struct PlaylistView: View {
                             if !pl.isLiked {
                                 Button("Renommer", systemImage: "pencil") { newTitle = pl.title; renaming = true }
                             }
-                            Button("Modifier l'ordre et les titres", systemImage: "list.bullet") { editing = true }
+                            Button(pl.isLiked ? "Retirer des titres" : "Modifier l'ordre et les titres", systemImage: "list.bullet") { editing = true }
                             Divider()
                             TrackMenuItems(tracks: pl.tracks, showNavigation: false)
                             if !pl.isLiked {
@@ -164,7 +165,7 @@ struct EditPlaylistView: View {
                         }
                     }
                     .onDelete { library.remove(at: $0, from: playlistId) }
-                    .onMove { library.move(from: $0, to: $1, in: playlistId) }
+                    .onMove(perform: pl.isLiked ? nil : { library.move(from: $0, to: $1, in: playlistId) })
                 }
             }
             #if os(iOS)
@@ -366,5 +367,26 @@ struct GenreMixView: View {
             tracks = mix.items
             error = nil
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Cœur d'un album : « Ma liste », comme sur l'appli web.
+struct AlbumSaveButton: View {
+    let album: MediaItem
+    @State private var library = MusicLibrary.shared
+
+    var body: some View {
+        if library.available {
+            let saved = library.isSaved(album.id)
+            Button { library.toggleSaved(album) } label: {
+                Image(systemName: saved ? "heart.fill" : "heart")
+                    .font(.title2)
+                    .foregroundStyle(saved ? Color.accentColor : .secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(saved ? "Retirer de Ma liste" : "Ajouter à Ma liste")
+        }
     }
 }

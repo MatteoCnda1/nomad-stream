@@ -30,16 +30,17 @@ struct PlayContext: Codable, Hashable, Identifiable {
     }
 }
 
-/// Bibliothèque musicale du profil : playlists (partagées avec l'appli web), titres likés et
-/// récemment écoutés. Les « Titres likés » sont une playlist comme les autres (`pl_liked`), pour
-/// suivre le profil d'un appareil à l'autre sans rien changer au serveur.
+/// Bibliothèque du profil : playlists et « Ma liste » (partagées avec l'appli web), récemment
+/// écoutés. Comme sur le web, le cœur d'un titre le met dans « Ma liste » : les « Titres likés »
+/// sont les titres de « Ma liste », présentés comme une playlist (`likedId`, jamais envoyée au serveur).
 @MainActor @Observable
 final class MusicLibrary {
     static let shared = MusicLibrary()
     nonisolated static let likedId = "pl_liked"
 
     private(set) var playlists: [Playlist] = []
-    private(set) var liked = Playlist(id: likedId, title: "Titres likés", tracks: [])
+    /// « Ma liste » : films, séries, albums, titres… du plus récent au plus ancien.
+    private(set) var wishlist: [WishEntry] = []
     private(set) var recents: [PlayContext] = []
     private(set) var loaded = false
     private(set) var error: String?
@@ -48,7 +49,7 @@ final class MusicLibrary {
     /// Titres à ranger dans une playlist (feuille « Ajouter à une playlist »).
     var pendingAdd: [MediaItem]?
 
-    private var likedIds = Set<String>()
+    private var savedIds = Set<String>()
     private var profileId: String? { UserDefaults.standard.string(forKey: "profileId") }
     var available: Bool { profileId != nil }
 
@@ -58,14 +59,14 @@ final class MusicLibrary {
 
     func refresh() async {
         loadRecents()
-        guard let profileId else { playlists = []; setLiked([]); loaded = true; return }
+        guard let profileId else { playlists = []; setWishlist([]); loaded = true; return }
         do {
             let data: ProfileData = try await API.shared.get("/api/profiles/\(profileId)/data")
             playlists = data.playlists.filter { $0.id != Self.likedId }.sorted { ($0.updatedAt ?? 0) > ($1.updatedAt ?? 0) }
-            if let l = data.playlists.first(where: { $0.id == Self.likedId }) { liked = l } else { liked.tracks = [] }
-            likedIds = Set(liked.tracks.map(\.id))
+            setWishlist((data.wishlist ?? []).sorted { $0.savedAt > $1.savedAt })
             loaded = true
             error = nil
+            if let old = data.playlists.first(where: { $0.id == Self.likedId }) { migrate(old, profileId: profileId) }
         } catch {
             self.error = error.localizedDescription
         }
@@ -75,27 +76,88 @@ final class MusicLibrary {
         id == Self.likedId ? liked : playlists.first { $0.id == id }
     }
 
-    // MARK: Titres likés
+    // MARK: Ma liste et titres likés
 
-    func isLiked(_ track: MediaItem) -> Bool { likedIds.contains(track.id) }
+    /// Titres de « Ma liste », présentés comme une playlist.
+    var liked: Playlist {
+        Playlist(id: Self.likedId, title: "Titres likés", tracks: wishlist.map(\.item).filter(\.isTrack))
+    }
 
-    func toggleLike(_ track: MediaItem) {
+    func isSaved(_ id: String) -> Bool { savedIds.contains(id) }
+    func isLiked(_ track: MediaItem) -> Bool { isSaved(track.id) }
+    func toggleLike(_ track: MediaItem) { toggleSaved(track) }
+
+    /// Ajoute à « Ma liste » ou en retire (film, série, album, titre…), comme le cœur de l'appli web.
+    func toggleSaved(_ item: MediaItem) {
         guard available else { return }
-        if isLiked(track) {
-            liked.tracks.removeAll { $0.id == track.id }
-            toast = "Retiré des titres likés"
+        if isSaved(item.id) {
+            unsave([item.id])
+            toast = item.isTrack ? "Retiré des titres likés" : "Retiré de Ma liste"
         } else {
-            liked.tracks.insert(Self.clean(track), at: 0)
-            toast = "Ajouté aux titres likés"
+            let entry = WishEntry(item: Self.wishItem(item), savedAt: Date().timeIntervalSince1970 * 1000)
+            setWishlist([entry] + wishlist)
+            send(entry)
+            toast = item.isTrack ? "Ajouté aux titres likés" : "Ajouté à Ma liste"
         }
-        setLiked(liked.tracks)
-        save(liked)
+    }
+
+    private func unsave(_ ids: [String]) {
+        guard let profileId else { return }
+        setWishlist(wishlist.filter { !ids.contains($0.item.id) })
+        Task {
+            for id in ids {
+                let status = await API.shared.fire("/api/profiles/\(profileId)/wishlist/\(id)", method: "DELETE")
+                if (status ?? 500) >= 300 {
+                    toast = "Modification non enregistrée"
+                    await refresh()
+                    return
+                }
+            }
+        }
+    }
+
+    private func send(_ entry: WishEntry) {
+        guard let profileId else { return }
+        Task {
+            do {
+                let _: Empty = try await API.shared.put("/api/profiles/\(profileId)/wishlist/\(entry.item.id)", json: entry)
+            } catch {
+                toast = "Modification non enregistrée : \(error.localizedDescription)"
+                await refresh()
+            }
+        }
+    }
+
+    private func setWishlist(_ entries: [WishEntry]) {
+        wishlist = entries
+        savedIds = Set(entries.map(\.item.id))
         NotificationCenter.default.post(name: MusicPlayer.didChange, object: nil)
     }
 
-    private func setLiked(_ tracks: [MediaItem]) {
-        liked.tracks = tracks
-        likedIds = Set(tracks.map(\.id))
+    /// Les premiers builds de l'appli Apple rangeaient les titres likés dans une playlist `pl_liked` :
+    /// ils passent dans « Ma liste » (visible aussi sur le web), puis cette playlist est supprimée.
+    private func migrate(_ old: Playlist, profileId: String) {
+        let now = Date().timeIntervalSince1970 * 1000
+        let entries = old.tracks.enumerated()
+            .filter { !isSaved($0.element.id) }
+            .map { WishEntry(item: Self.clean($0.element), savedAt: now - Double($0.offset)) }
+        setWishlist((wishlist + entries).sorted { $0.savedAt > $1.savedAt })
+        Task {
+            for entry in entries {
+                do { let _: Empty = try await API.shared.put("/api/profiles/\(profileId)/wishlist/\(entry.item.id)", json: entry) }
+                catch { return } // nouvel essai au prochain chargement, playlist gardée
+            }
+            _ = await API.shared.fire("/api/profiles/\(profileId)/playlists/\(Self.likedId)", method: "DELETE")
+        }
+    }
+
+    /// Ce que « Ma liste » garde d'un élément : ses métadonnées, sans les adresses de flux.
+    static func wishItem(_ item: MediaItem) -> MediaItem {
+        if item.isTrack { return clean(item) }
+        var c = item
+        c.streamUrl = nil
+        c.arc = nil
+        return c
     }
 
     // MARK: Playlists
@@ -114,19 +176,29 @@ final class MusicLibrary {
     }
 
     func add(_ tracks: [MediaItem], to id: String) {
+        if id == Self.likedId {
+            for t in tracks where !isSaved(t.id) { toggleSaved(t) }
+            return
+        }
         update(id) { $0.tracks.append(contentsOf: tracks.map(Self.clean)) }
         let title = playlist(id)?.title ?? ""
         toast = tracks.count == 1 ? "Ajouté à « \(title) »" : "\(tracks.count) titres ajoutés à « \(title) »"
     }
 
     func remove(at offsets: IndexSet, from id: String) {
+        if id == Self.likedId {
+            let tracks = liked.tracks
+            unsave(offsets.filter { tracks.indices.contains($0) }.map { tracks[$0].id })
+            return
+        }
         update(id) { pl in
             for i in offsets.sorted(by: >) where pl.tracks.indices.contains(i) { pl.tracks.remove(at: i) }
         }
-        if id == Self.likedId { likedIds = Set(liked.tracks.map(\.id)) }
     }
 
+    /// Ordre libre pour les playlists ; les titres likés restent du plus récent au plus ancien.
     func move(from source: IndexSet, to destination: Int, in id: String) {
+        guard id != Self.likedId else { return }
         update(id) { pl in
             let moving = source.sorted().map { pl.tracks[$0] }
             for i in source.sorted(by: >) { pl.tracks.remove(at: i) }
@@ -152,11 +224,7 @@ final class MusicLibrary {
     }
 
     private func update(_ id: String, _ change: (inout Playlist) -> Void) {
-        if id == Self.likedId {
-            change(&liked)
-            liked.updatedAt = Date().timeIntervalSince1970 * 1000
-            save(liked)
-        } else if let i = playlists.firstIndex(where: { $0.id == id }) {
+        if let i = playlists.firstIndex(where: { $0.id == id }) {
             change(&playlists[i])
             playlists[i].updatedAt = Date().timeIntervalSince1970 * 1000
             save(playlists[i])

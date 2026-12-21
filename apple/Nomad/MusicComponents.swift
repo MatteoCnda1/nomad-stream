@@ -37,13 +37,19 @@ extension View {
             case .library: MusicLibraryView()
             }
         }
-        .navigationDestination(for: ShowRoute.self) { ShowView(showId: $0.id) }
+        .navigationDestination(for: AppRoute.self) { route in
+            switch route {
+            case .show(let id): ShowView(showId: id)
+            case .wishlist: WishlistView()
+            }
+        }
     }
 }
 
-/// Fiche d'une série ou d'un animé ouverte par chemin de navigation.
-struct ShowRoute: Hashable {
-    let id: String
+/// Écrans hors musique ouverts par chemin de navigation (fiche de série ou d'animé, « Ma liste »).
+enum AppRoute: Hashable {
+    case show(String)
+    case wishlist
 }
 
 // MARK: Ligne de titre

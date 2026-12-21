@@ -39,6 +39,7 @@ struct DetailView: View {
                             }
                             .buttonStyle(.bordered)
                         }
+                        WishlistButton(item: item)
                         DownloadVideoButton(detail: detail)
                     }
                     if let s = item.summary, !s.isEmpty { Text(s) }
@@ -138,15 +139,15 @@ struct ShowView: View {
                                     detail.show.genres?.prefix(2).joined(separator: ", ")]
                             .compactMap { $0 }.filter { !$0.isEmpty }
                         Text(meta.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
-                        if let next = nextEpisode(detail) {
-                            let resume = (next.progressPercent ?? 0) > 0
-                            Button { presenter.play(next) } label: {
-                                Label("\(resume ? "Reprendre" : "Lecture") · \(code(next, arcs: detail.arcs != nil))", systemImage: "play.fill")
+                        if let next = upNext(detail) {
+                            Button { presenter.play(next.episode, startAt: next.action == .resume ? nil : 0) } label: {
+                                Label("\(next.action.rawValue) · \(code(next.episode, arcs: detail.arcs != nil))", systemImage: "play.fill")
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.large)
                         }
+                        WishlistButton(item: detail.show)
                         if let s = detail.show.summary, !s.isEmpty { Text(s).font(.callout) }
                     }
                 }
@@ -167,7 +168,8 @@ struct ShowView: View {
                                 Poster(path: ep.thumb, aspect: 16 / 9).frame(width: 120)
                                 VStack(alignment: .leading) {
                                     Text("\(ep.episodeNumber ?? 0). \(ep.displayTitle)").bold()
-                                    if let d = ep.durationMinutes { Text("\(d) min").font(.caption).foregroundStyle(.secondary) }
+                                    let meta = [ep.durationMinutes.map { "\($0) min" }, ep.watched == true ? "Vu" : nil].compactMap { $0 }
+                                    if !meta.isEmpty { Text(meta.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
                                     if let p = ep.progressPercent, p > 0 { ProgressView(value: Double(p), total: 100) }
                                 }
                                 Spacer()
@@ -222,9 +224,27 @@ struct ShowView: View {
         return "À partir de l'épisode \(arc.from) · arc en cours"
     }
 
-    /// Épisode en cours, sinon le premier.
-    private func nextEpisode(_ d: ShowDetail) -> MediaItem? {
-        d.episodes.first { ($0.progressPercent ?? 0) > 0 } ?? d.episodes.first
+    enum UpNextAction: String { case resume = "Reprendre", play = "Regarder", replay = "Revoir" }
+
+    /// Épisode à lancer, comme `pickUpNext` de l'appli web : le dernier regardé s'il est entamé,
+    /// sinon le premier non vu après lui (ou de la série), sinon on revoit ; épisodes spéciaux à part.
+    private func upNext(_ d: ShowDetail) -> (episode: MediaItem, action: UpNextAction)? {
+        let episodes = d.episodes
+        guard !episodes.isEmpty else { return nil }
+        let regular = episodes.filter { $0.seasonNumber != 0 }
+        let pool = regular.isEmpty ? episodes : regular
+        let started: (MediaItem) -> Bool = { ($0.progressPercent ?? 0) > 0 }
+        var latest: MediaItem?
+        for ep in episodes where ep.watched == true || started(ep) {
+            if latest == nil || (ep.lastViewedAt ?? 0) >= (latest?.lastViewedAt ?? 0) { latest = ep }
+        }
+        guard let latest else { return (pool[0], .play) }
+        if started(latest) { return (latest, .resume) }
+        let after = pool.firstIndex { $0.id == latest.id }.map { Array(pool[($0 + 1)...]) } ?? []
+        if let next = after.first(where: { $0.watched != true }) ?? pool.first(where: { $0.watched != true }) {
+            return (next, started(next) ? .resume : .play)
+        }
+        return (after.first ?? pool[0], .replay)
     }
 
     /// « É518 » pour une série rangée par arcs (numéros absolus), « S2 · É5 » sinon.
@@ -239,7 +259,7 @@ struct ShowView: View {
             let d: ShowDetail = try await API.shared.get("/api/shows/\(showId)")
             detail = d
             if group == nil || !groups(d).contains(where: { $0.group == group }) {
-                group = nextEpisode(d).map(groupOf) ?? groups(d).first?.group
+                group = upNext(d).map { groupOf($0.episode) } ?? groups(d).first?.group
             }
             error = nil
         } catch { if detail == nil { self.error = error.localizedDescription } }

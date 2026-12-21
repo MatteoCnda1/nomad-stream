@@ -21,6 +21,8 @@ struct LibraryView: View {
     }
 
     let kind: Kind
+    /// Sélecteur Films / Séries / Animés en haut de la grille (onglet « Vidéos » de l'iPhone).
+    var kindPicker: Binding<Kind>? = nil
     @State private var items: [MediaItem] = []
     @State private var total = Int.max
     @State private var loading = false
@@ -31,6 +33,15 @@ struct LibraryView: View {
 
     var body: some View {
         ScrollView {
+            if let kindPicker {
+                Picker("Catégorie", selection: kindPicker) {
+                    Text("Films").tag(Kind.movies)
+                    Text("Séries").tag(Kind.shows)
+                    Text("Animés").tag(Kind.anime)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], spacing: 16) {
                 ForEach(items) { item in
                     ItemLink(item: item) { PosterCard(item: item) }
@@ -44,11 +55,14 @@ struct LibraryView: View {
         .navigationTitle(kind.title)
         .toolbar {
             ToolbarItem {
-                Picker("Tri", selection: $sort) {
-                    Text("Titre").tag("titleSort:asc")
-                    Text("Ajout récent").tag("addedAt:desc")
-                    Text("Année").tag("year:desc")
-                }
+                Menu {
+                    Picker("Tri", selection: $sort) {
+                        Text("Titre").tag("titleSort:asc")
+                        Text("Ajout récent").tag("addedAt:desc")
+                        Text("Année").tag("year:desc")
+                        Text("Meilleures notes").tag("rating:desc")
+                    }
+                } label: { Label("Tri", systemImage: "arrow.up.arrow.down") }
             }
         }
         .onChange(of: sort) { Task { await reload() } }

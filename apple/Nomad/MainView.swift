@@ -1,14 +1,29 @@
 import SwiftUI
 
-/// Onglets de l'appli (comme la barre latérale de l'appli web : séries et animés à part).
-enum MainTab: Hashable { case home, movies, shows, anime, music, search }
+/// Onglets de l'appli. Sur iPhone (4 onglets + Recherche, sinon iOS range le reste dans « Autre »),
+/// films, séries et animés sont réunis dans « Vidéos », comme le dock mobile de l'appli web ;
+/// sur iPad et Mac, chacun a son onglet, comme la barre latérale du web.
+enum MainTab: Hashable { case home, videos, movies, shows, anime, music, wishlist, search }
 
 struct MainView: View {
     @Environment(Session.self) private var session
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
     @State private var tab: MainTab = .home
+    @State private var videoKind: LibraryView.Kind = .movies
+    @State private var homePath = NavigationPath()
+    @State private var videosPath = NavigationPath()
     @State private var musicPath = NavigationPath()
-    @State private var animePath = NavigationPath()
     @State private var router = MusicRouter.shared
+
+    private var compact: Bool {
+        #if os(iOS)
+        sizeClass == .compact
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
         tabs
@@ -19,50 +34,76 @@ struct MainView: View {
                 musicPath.append(route)
                 router.request = nil
             }
+            // iPad redimensionné : l'onglet choisi existe dans les deux dispositions
+            .onChange(of: compact) { _, compact in
+                if compact, [.movies, .shows, .anime].contains(tab) {
+                    videoKind = tab == .movies ? .movies : tab == .shows ? .shows : .anime
+                    tab = .videos
+                } else if !compact, tab == .videos {
+                    tab = videoKind == .movies ? .movies : videoKind == .shows ? .shows : .anime
+                }
+            }
             .task(id: session.profile?.id) { await MusicLibrary.shared.refresh() }
             #if DEBUG
-            .task { await Demo.run(tab: $tab, musicPath: $musicPath, animePath: $animePath) }
+            .task { await Demo.run(tab: $tab, videoKind: $videoKind, homePath: $homePath, videosPath: $videosPath, musicPath: $musicPath) }
             #endif
     }
 
-    /// iOS 18 et plus : onglet Recherche à part (rôle « search », bouton séparé de la barre depuis
-    /// iOS 26), ce qui laisse la place aux cinq autres sur iPhone. Avant : six onglets classiques.
+    /// iOS 18 et plus : onglet Recherche en rôle « search » (bouton à part depuis iOS 26).
     @ViewBuilder private var tabs: some View {
         if #available(iOS 18, macOS 15, *) {
             TabView(selection: $tab) {
                 Tab("Accueil", systemImage: "house", value: MainTab.home) { home }
-                Tab("Films", systemImage: "film", value: MainTab.movies) { library(.movies) }
-                Tab("Séries", systemImage: "tv", value: MainTab.shows) { library(.shows) }
-                Tab("Animés", systemImage: "sparkles", value: MainTab.anime) { anime }
+                if compact {
+                    Tab("Vidéos", systemImage: "play.rectangle.on.rectangle", value: MainTab.videos) { videos }
+                } else {
+                    Tab("Films", systemImage: "film", value: MainTab.movies) { library(.movies) }
+                    Tab("Séries", systemImage: "tv", value: MainTab.shows) { library(.shows) }
+                    Tab("Animés", systemImage: "sparkles", value: MainTab.anime) { library(.anime) }
+                }
                 Tab("Musique", systemImage: "music.note", value: MainTab.music) { music }
+                Tab("Ma liste", systemImage: "heart", value: MainTab.wishlist) { wishlist }
                 Tab("Recherche", systemImage: "magnifyingglass", value: MainTab.search, role: .search) { search }
             }
         } else {
             TabView(selection: $tab) {
                 home.tabItem { Label("Accueil", systemImage: "house") }.tag(MainTab.home)
-                library(.movies).tabItem { Label("Films", systemImage: "film") }.tag(MainTab.movies)
-                library(.shows).tabItem { Label("Séries", systemImage: "tv") }.tag(MainTab.shows)
-                anime.tabItem { Label("Animés", systemImage: "sparkles") }.tag(MainTab.anime)
+                if compact {
+                    videos.tabItem { Label("Vidéos", systemImage: "play.rectangle.on.rectangle") }.tag(MainTab.videos)
+                } else {
+                    library(.movies).tabItem { Label("Films", systemImage: "film") }.tag(MainTab.movies)
+                    library(.shows).tabItem { Label("Séries", systemImage: "tv") }.tag(MainTab.shows)
+                    library(.anime).tabItem { Label("Animés", systemImage: "sparkles") }.tag(MainTab.anime)
+                }
                 music.tabItem { Label("Musique", systemImage: "music.note") }.tag(MainTab.music)
+                wishlist.tabItem { Label("Ma liste", systemImage: "heart") }.tag(MainTab.wishlist)
                 search.tabItem { Label("Recherche", systemImage: "magnifyingglass") }.tag(MainTab.search)
             }
         }
     }
 
     private var home: some View {
-        NavigationStack { HomeView().musicDestinations() }.withMiniPlayer()
+        NavigationStack(path: $homePath) { HomeView().musicDestinations() }.withMiniPlayer()
+    }
+
+    /// Films, séries et animés dans un seul onglet, avec un sélecteur en haut (iPhone).
+    private var videos: some View {
+        NavigationStack(path: $videosPath) {
+            LibraryView(kind: videoKind, kindPicker: $videoKind).id(videoKind).musicDestinations()
+        }
+        .withMiniPlayer()
     }
 
     private func library(_ kind: LibraryView.Kind) -> some View {
         NavigationStack { LibraryView(kind: kind).musicDestinations() }.withMiniPlayer()
     }
 
-    private var anime: some View {
-        NavigationStack(path: $animePath) { LibraryView(kind: .anime).musicDestinations() }.withMiniPlayer()
-    }
-
     private var music: some View {
         NavigationStack(path: $musicPath) { MusicHomeView().musicDestinations() }.withMiniPlayer()
+    }
+
+    private var wishlist: some View {
+        NavigationStack { WishlistView().musicDestinations() }.withMiniPlayer()
     }
 
     private var search: some View {
@@ -110,7 +151,8 @@ struct ProfileMenu: View {
 enum Demo {
     static var screen: String? { UserDefaults.standard.string(forKey: "demoScreen") }
 
-    static func run(tab: Binding<MainTab>, musicPath: Binding<NavigationPath>, animePath: Binding<NavigationPath>) async {
+    static func run(tab: Binding<MainTab>, videoKind: Binding<LibraryView.Kind>, homePath: Binding<NavigationPath>,
+                    videosPath: Binding<NavigationPath>, musicPath: Binding<NavigationPath>) async {
         guard let screen else { return }
         let library = MusicLibrary.shared
         let player = MusicPlayer.shared
@@ -139,10 +181,15 @@ enum Demo {
         switch screen {
         case "home": tab.wrappedValue = .home
         case "search": tab.wrappedValue = .search
-        case "anime": tab.wrappedValue = .anime
+        case "anime":
+            videoKind.wrappedValue = .anime
+            tab.wrappedValue = .videos
         case "arcs":
-            tab.wrappedValue = .anime
-            animePath.wrappedValue.append(ShowRoute(id: "6101"))
+            videoKind.wrappedValue = .anime
+            tab.wrappedValue = .videos
+            try? await Task.sleep(for: .milliseconds(300))
+            videosPath.wrappedValue.append(AppRoute.show("6101"))
+        case "wishlist": tab.wrappedValue = .wishlist
         case "nowplaying", "queue":
             tab.wrappedValue = .music
             player.showsFullPlayer = true

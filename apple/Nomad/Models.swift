@@ -31,6 +31,9 @@ struct MediaItem: Codable, Identifiable, Hashable {
     var anime: Bool? = nil
     /// Arc narratif d'un épisode (One Piece : rangé en ordre absolu, une seule saison).
     var arc: EpisodeArc? = nil
+    /// Épisode vu en entier, et date du dernier visionnage (ms) : choix de l'épisode suivant.
+    var watched: Bool? = nil
+    var lastViewedAt: Double? = nil
 
     var displayTitle: String { title ?? "Sans titre" }
     var isShow: Bool { type == "show" }
@@ -106,6 +109,8 @@ struct MediaItem: Codable, Identifiable, Hashable {
         streamUrl = try c.flexString(.streamUrl)
         anime = try? c.decodeIfPresent(Bool.self, forKey: .anime)
         arc = try? c.decodeIfPresent(EpisodeArc.self, forKey: .arc)
+        watched = try? c.decodeIfPresent(Bool.self, forKey: .watched)
+        lastViewedAt = try? c.decodeIfPresent(Double.self, forKey: .lastViewedAt)
     }
 
     init(id: String, title: String?) {
@@ -301,6 +306,25 @@ struct Playlist: Codable, Identifiable, Hashable {
 
 struct ProfileData: Decodable {
     let playlists: [Playlist]
+    let wishlist: [WishEntry]?
+}
+
+/// Élément de « Ma liste » (`savedAt` en millisecondes, comme sur le web).
+struct WishEntry: Codable, Hashable {
+    var item: MediaItem
+    var savedAt: Double
+
+    init(item: MediaItem, savedAt: Double) {
+        self.item = item
+        self.savedAt = savedAt
+    }
+
+    // Une entrée illisible ne fait pas échouer tout le profil
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        item = try c.decode(MediaItem.self, forKey: .item)
+        savedAt = (try? c.decode(Double.self, forKey: .savedAt)) ?? 0
+    }
 }
 
 struct MusicGenre: Decodable, Identifiable, Hashable {
