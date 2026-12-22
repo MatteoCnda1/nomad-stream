@@ -98,6 +98,17 @@ ssh pve 'pct exec 105 -- tailscale debug netmap' | jq -c '.PacketFilter[] | {Src
 
 ---
 
+## ➕ Demander un film ou une série (page « Demander »)
+
+> Depuis décembre 2026. Code : `server/seerr.js`, `server/routes/request.js`, `client/src/views/RequestView.tsx`.
+
+* Page **`/demander`** (barre latérale, et lien « Pas dans la bibliothèque ? Demander » sous la recherche) : recherche TMDB par **Seerr** (LXC 103, `http://192.168.1.188:5055`), état de chaque titre (Disponible, En partie, En cours, En attente, À demander) et demande ; pour une série, choix des saisons (rien de coché d'office).
+* La demande part au nom de l'administrateur de Seerr, donc approuvée d'office : Radarr ou Sonarr ajoute le titre (dossiers et profils réglés dans Seerr) et cherche **ce seul titre**.
+* Configuration dans `/etc/nomad-stream.env` : `SEERR_URL` et `SEERR_API_KEY` (clé de Seerr, jamais envoyée au navigateur). Sans elles, la page n'apparaît pas.
+* Limite : un film que Seerr croit disponible (fiche Plex restée après la perte du fichier) ne peut pas être redemandé par là.
+
+---
+
 ## 🎵 Bibliothèque musique : travail en cours, à reprendre
 
 > **Mis en pause le 01/11/2026 au soir** (coupure de connexion). Les outils, plans, journaux et résultats sont sur pve dans `/root/musique-nettoyage/` (`LISEZMOI.md` pour le mode d'emploi). Les scripts Plex sont dans le LXC 105 : `/root/plex-musique-rafraichir.sh`, `plex-actualiser.sh`, `plex-fusionner.sh`, `liste-titres.sh`, `sessions.sh` (qui lit en ce moment).

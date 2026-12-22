@@ -1,4 +1,4 @@
-import { HubData, MediaItem, MediaDetail, ShowDetail, ArtistDetail, AlbumDetail, SearchResults, MusicGenre, GenreMix } from "./types";
+import { HubData, MediaItem, MediaDetail, ShowDetail, ArtistDetail, AlbumDetail, SearchResults, MusicGenre, GenreMix, RequestResult, RequestShow, RequestStatus } from "./types";
 
 const BASE_URL = "";
 
@@ -155,6 +155,39 @@ export async function fetchGenreMix(genreId: string, limit = 100): Promise<Genre
 export async function searchArtists(query: string): Promise<MediaItem[]> {
   const res = await cachedFetch<SearchResults>(`${BASE_URL}/api/search?q=${encodeURIComponent(query)}&types=artist`, 15000);
   return res.artists;
+}
+
+// --- Demandes de films et séries absents de Plex (Seerr, côté serveur) ---
+
+// Fonction présente sur ce serveur ? (absente sans Seerr configuré, ou hors connexion)
+export async function fetchRequestsEnabled(): Promise<boolean> {
+  return cachedFetch<{ enabled: boolean }>(`${BASE_URL}/api/request/status`, 300000)
+    .then((r) => r.enabled)
+    .catch(() => false);
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error || `Erreur ${res.status}`);
+  return data as T;
+}
+
+export async function searchRequests(query: string, page = 1): Promise<{ page: number; totalPages: number; results: RequestResult[] }> {
+  return requestJson(`${BASE_URL}/api/request/search?q=${encodeURIComponent(query)}&page=${page}`);
+}
+
+export async function fetchRequestShow(tmdbId: number): Promise<RequestShow> {
+  return requestJson(`${BASE_URL}/api/request/show/${tmdbId}`);
+}
+
+// Demande transmise à Radarr ou Sonarr par Seerr : le téléchargement part aussitôt
+export async function sendRequest(body: { type: "movie" | "show"; tmdbId: number; seasons?: number[] }): Promise<{ status: RequestStatus; seasons?: number[] }> {
+  return requestJson(`${BASE_URL}/api/request`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
 }
 
 type TimelineParams = {

@@ -3,7 +3,8 @@ import { SearchResults, MediaDetail, MediaItem } from "../types";
 import { searchPlex } from "../api";
 import { useAudio } from "../context/AudioContext";
 import { useWishlist } from "../context/WishlistContext";
-import { Search, X, ChevronLeft } from "lucide-react";
+import { Search, X, ChevronLeft, CirclePlus } from "lucide-react";
+import { useRequestsEnabled } from "../hooks/useRequestsEnabled";
 import { MusicTile, Pills, PlayGlyph, PosterCard, SectionHeader, Sk } from "../components/ui";
 import { POSTER_GRID, TILE_GRID } from "../components/LibraryHeader";
 import { TrackRow } from "../components/Collection";
@@ -17,6 +18,7 @@ interface SearchViewProps {
   onOpenShow: (showId: string, anime?: boolean) => void;
   onOpenAlbum: (albumId: string) => void;
   onOpenArtist: (artist: MediaItem) => void;
+  onRequest: (q: string) => void; // page « Demander », avec la même recherche
 }
 
 type Group = "artists" | "albums" | "tracks" | "movies" | "shows";
@@ -83,6 +85,20 @@ const TopResult: React.FC<{ item: MediaItem; onOpen: () => void }> = ({ item, on
   );
 };
 
+// Titre absent de la bibliothèque : le demander (page « Demander », même recherche)
+const RequestLink: React.FC<{ query: string; onRequest: (q: string) => void; first: boolean }> = ({ query, onRequest, first }) => (
+  <button
+    type="button"
+    onClick={() => onRequest(query)}
+    className={`press w-full sm:w-auto flex items-center gap-3 px-4 py-3 rounded-2xl bg-card hover:bg-surface3 text-left ${first ? "mx-auto -mt-8" : "mt-10"}`}
+  >
+    <CirclePlus className="w-5 h-5 text-accent-text flex-shrink-0" strokeWidth={1.9} />
+    <span className="text-[15px]">
+      Pas dans la bibliothèque ? <span className="font-semibold">Demander « {query} »</span>
+    </span>
+  </button>
+);
+
 export const SearchView: React.FC<SearchViewProps> = ({
   query,
   setQuery,
@@ -91,7 +107,9 @@ export const SearchView: React.FC<SearchViewProps> = ({
   onOpenShow,
   onOpenAlbum,
   onOpenArtist,
+  onRequest,
 }) => {
+  const requestsEnabled = useRequestsEnabled();
   const [results, setResults] = useState<SearchResults | null>(null);
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
@@ -306,6 +324,10 @@ export const SearchView: React.FC<SearchViewProps> = ({
             section(active)
           )}
         </div>
+      )}
+
+      {requestsEnabled && results && query.trim() && !loading && (
+        <RequestLink query={query.trim()} onRequest={onRequest} first={!hasAnyResults} />
       )}
     </div>
   );
