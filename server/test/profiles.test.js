@@ -139,6 +139,21 @@ describe("routes /api/profiles", () => {
     assert.ok(readdirSync(path.join(dataDir, "deleted")).some((f) => f.startsWith(lea.id)), "données mises de côté");
   });
 
+  test("annonces vues : ajoutées à celles déjà vues, gardées dans la liste des profils", async () => {
+    const me = await (await api("/api/profiles", "POST", { name: "Annonces" })).json();
+    assert.equal(me.seenNews, undefined, "nouveau profil : rien vu");
+    const patch = (seenNews) => api(`/api/profiles/${me.id}`, "PATCH", { seenNews });
+    assert.deepEqual((await (await patch(["demander"])).json()).seenNews, ["demander"]);
+    // Un autre appareil envoie une autre annonce : la première reste vue
+    assert.deepEqual((await (await patch(["autre", "demander"])).json()).seenNews, ["demander", "autre"]);
+    for (const bad of ["demander", ["Demander!"], ["x".repeat(41)], [1], Array(21).fill("a")]) {
+      assert.equal((await patch(bad)).status, 400, JSON.stringify(bad).slice(0, 40));
+    }
+    const listed = (await (await api("/api/profiles")).json()).profiles.find((p) => p.id === me.id);
+    assert.deepEqual(listed.seenNews, ["demander", "autre"]);
+    assert.equal((await (await api(`/api/profiles/${me.id}`, "PATCH", { name: "Renommé" })).json()).seenNews.length, 2, "renommer ne les efface pas");
+  });
+
   test("profil inconnu ou identifiant invalide : 404", async () => {
     assert.equal((await api("/api/profiles/p_000000000000/data")).status, 404);
     assert.equal((await api("/api/profiles/..%2F..%2Fetc/data")).status, 404);

@@ -11,6 +11,7 @@ export interface Profile {
   createdAt: number;
   plex?: boolean;
   plexLinked?: boolean; // progression du compte Plex (sinon : la sienne, gardée par la passerelle, #39)
+  seenNews?: string[]; // annonces de nouveautés déjà vues (components/NewsAnnouncement.tsx)
 }
 
 export interface WishlistEntry {
@@ -96,7 +97,7 @@ const json = (method: string, body: unknown): RequestInit => ({ method, body: JS
 
 export const fetchProfiles = () => call<{ profiles: Profile[] }>("/api/profiles").then((r) => r.profiles);
 export const createProfile = (name: string, color: string) => call<Profile>("/api/profiles", json("POST", { name, color }));
-export const updateProfile = (id: string, fields: Partial<Pick<Profile, "name" | "color" | "plex">>) =>
+export const updateProfile = (id: string, fields: Partial<Pick<Profile, "name" | "color" | "plex" | "seenNews">>) =>
   call<Profile>(`/api/profiles/${id}`, json("PATCH", fields));
 export const deleteProfile = (id: string) => call<void>(`/api/profiles/${id}`, { method: "DELETE" });
 export const fetchProfileData = (id: string) => call<ProfileData>(`/api/profiles/${id}/data`);

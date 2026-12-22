@@ -22,6 +22,7 @@ export const PROFILE_COLORS = ["#e5131d", "#f97316", "#eab308", "#22c55e", "#14b
 
 export const isProfileId = (v) => typeof v === "string" && /^p_[a-f0-9]{12}$/.test(v);
 export const isPlaylistId = (v) => typeof v === "string" && /^pl_[A-Za-z0-9_]{1,64}$/.test(v);
+export const isNewsId = (v) => typeof v === "string" && /^[a-z0-9-]{1,40}$/.test(v);
 export const isItemId = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(v);
 
 // --- Nettoyage de ce que l'appli envoie : seuls les champs connus, typés et bornés ---
@@ -106,6 +107,14 @@ export function cleanProfileFields(raw, { partial = false } = {}) {
   if (raw?.color !== undefined) {
     if (typeof raw.color !== "string" || !/^#[0-9a-f]{6}$/i.test(raw.color)) return { error: "Couleur invalide" };
     out.color = raw.color.toLowerCase();
+  }
+  // Annonces de nouveautés déjà vues par ce profil (montrées une seule fois, quel que soit
+  // l'appareil) : identifiants ajoutés à ceux déjà vus, jamais retirés
+  if (raw?.seenNews !== undefined) {
+    if (!Array.isArray(raw.seenNews) || raw.seenNews.length > 20 || !raw.seenNews.every(isNewsId)) {
+      return { error: "Valeur invalide pour seenNews" };
+    }
+    out.seenNews = raw.seenNews;
   }
   return { fields: out };
 }
@@ -325,6 +334,7 @@ export function createUserData({ dir }) {
       if (!profile) return null;
       // Un seul profil lié à Plex
       if (fields.plex === true) for (const p of list) if (p.id !== id) p.plex = false;
+      if (fields.seenNews) fields = { ...fields, seenNews: [...new Set([...(profile.seenNews || []), ...fields.seenNews])].slice(-50) };
       Object.assign(profile, fields);
       await saveProfiles();
       return profile;

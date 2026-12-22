@@ -21,6 +21,7 @@ import { PlaylistModal } from "./components/PlaylistModal";
 import { GlobalToast } from "./components/GlobalToast";
 import { InstallPrompt } from "./components/InstallPrompt";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { NewsAnnouncement } from "./components/NewsAnnouncement";
 import { PlaylistProvider, usePlaylist } from "./context/PlaylistContext";
 import { MusicDownloadsProvider } from "./context/MusicDownloadsContext";
 import { ProfileProvider, useProfiles } from "./context/ProfileContext";
@@ -377,6 +378,13 @@ const Shell: React.FC = () => {
 
       {/* Nouvelle version déployée : proposer d'actualiser (pas pendant une vidéo) */}
       {!activeVideoMedia && !launchingItem && <UpdateBanner />}
+
+      {/* Nouveauté annoncée une seule fois par profil (page « Demander ») */}
+      <NewsAnnouncement
+        blocked={!!activeVideoMedia || !!launchingItem}
+        onRequestPage={tab === "request"}
+        onTry={() => navigate({ tab: "request" })}
+      />
 
       {/* Invite d'installation (une fois, hors appli installée et hors lecture vidéo) */}
       {!activeVideoMedia && !launchingItem && <InstallPrompt />}
