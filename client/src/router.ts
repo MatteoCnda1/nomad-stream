@@ -4,7 +4,7 @@
 // l'adresse : « retour » les ferme avant de quitter la page.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type Tab = "home" | "movies" | "shows" | "anime" | "music" | "wishlist" | "account" | "downloads" | "car" | "search";
+export type Tab = "home" | "movies" | "shows" | "anime" | "music" | "wishlist" | "account" | "downloads" | "car" | "search" | "request";
 export type MusicSection = "genres" | "playlists";
 
 export interface Route {
@@ -17,7 +17,7 @@ export interface Route {
   genreId?: string; // mix d'un genre (#50)
   musicSection?: MusicSection; // onglet de la musique (absent = Artistes)
   sort?: string; // tri des listes Films / Séries / Animés (absent = tri par défaut)
-  q?: string; // recherche
+  q?: string; // recherche (dans la bibliothèque, ou de titres à demander)
 }
 
 const TAB_PATHS: Record<Tab, string> = {
@@ -31,6 +31,7 @@ const TAB_PATHS: Record<Tab, string> = {
   downloads: "/telechargements",
   car: "/voiture",
   search: "/recherche",
+  request: "/demander",
 };
 
 const ID = /^[\w-]{1,64}$/;
@@ -65,6 +66,8 @@ export function parseRoute(pathname: string, search = ""): Route {
       return { tab: "music", musicSection: sub === "playlists" || sub === "genres" ? sub : undefined };
     case "recherche":
       return { tab: "search", q: params.get("q") ?? "" };
+    case "demander":
+      return { tab: "request", q: params.get("q") ?? "" };
     case "ma-liste":
       return { tab: "wishlist" };
     case "compte":
@@ -100,6 +103,8 @@ export function routePath(r: Route): string {
       return r.musicSection ? `/musique/${r.musicSection}` : "/musique";
     case "search":
       return withQuery("/recherche", { q: r.q || undefined });
+    case "request":
+      return withQuery("/demander", { q: r.q || undefined });
     default:
       return TAB_PATHS[r.tab];
   }

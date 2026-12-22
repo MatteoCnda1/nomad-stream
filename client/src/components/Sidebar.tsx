@@ -1,8 +1,9 @@
 import React from "react";
-import { Home, Search, Clapperboard, Tv, Sparkles, Music, Heart, Download, Car, User, Plus } from "lucide-react";
+import { Home, Search, Clapperboard, Tv, Sparkles, Music, Heart, Download, Car, User, Plus, CirclePlus } from "lucide-react";
 import { useWishlist } from "../context/WishlistContext";
 import { usePlaylist } from "../context/PlaylistContext";
 import { useServerStatus } from "../hooks/useServerStatus";
+import { useRequestsEnabled } from "../hooks/useRequestsEnabled";
 import { MediaItem } from "../types";
 import { typeLabel } from "../utils/format";
 import { Logo } from "./ui";
@@ -19,6 +20,7 @@ interface SidebarProps {
 const NAV = [
   { id: "home", label: "Accueil", icon: Home },
   { id: "search", label: "Rechercher", icon: Search },
+  { id: "request", label: "Demander", icon: CirclePlus },
   { id: "movies", label: "Films", icon: Clapperboard },
   { id: "shows", label: "Séries", icon: Tv },
   { id: "anime", label: "Animés", icon: Sparkles },
@@ -33,6 +35,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, setTab, onOpenItem
   const { entries } = useWishlist();
   const { playlists } = usePlaylist();
   const { serverName, isOnline } = useServerStatus();
+  const requestsEnabled = useRequestsEnabled();
 
   return (
     <aside
@@ -45,7 +48,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, setTab, onOpenItem
           <Logo />
         </button>
         <div className="flex flex-col gap-0.5 text-[15px] font-medium">
-          {NAV.map(({ id, label, icon: Icon }) => {
+          {NAV.filter(({ id }) => id !== "request" || requestsEnabled).map(({ id, label, icon: Icon }) => {
             const active = currentTab === id;
             return (
               <button

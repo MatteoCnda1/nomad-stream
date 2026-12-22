@@ -30,6 +30,7 @@ import { CarModeView } from "./views/CarModeView";
 import { WishlistView } from "./views/WishlistView";
 import { AccountView } from "./views/AccountView";
 import { DownloadsView } from "./views/DownloadsView";
+import { RequestView } from "./views/RequestView";
 import { MediaItem, MediaDetail } from "./types";
 import { fetchMetadata } from "./api";
 import { offlineUrl } from "./offline";
@@ -50,6 +51,7 @@ const TITLES: Record<Tab, string> = {
   downloads: "Téléchargements",
   car: "Mode voiture",
   search: "Recherche",
+  request: "Demander",
 };
 
 const Shell: React.FC = () => {
@@ -176,7 +178,7 @@ const Shell: React.FC = () => {
 
   // Les fiches détaillées affichent leur propre en-tête plein écran sur mobile
   const isDetail = !!(route.movieId || route.showId || route.albumId || route.artistId || route.playlistId || route.genreId);
-  const hideMobileHeader = isDetail || ["search", "car", "wishlist", "account", "downloads"].includes(tab);
+  const hideMobileHeader = isDetail || ["search", "request", "car", "wishlist", "account", "downloads"].includes(tab);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -195,7 +197,7 @@ const Shell: React.FC = () => {
             setTab={handleTabChange}
             homeFilter={homeFilter}
             setHomeFilter={setHomeFilter}
-            searchQuery={route.q ?? ""}
+            searchQuery={tab === "search" ? route.q ?? "" : ""}
             setSearchQuery={handleSearchChange}
             hideOnMobile={hideMobileHeader}
           />
@@ -326,6 +328,17 @@ const Shell: React.FC = () => {
                 onOpenShow={handleOpenShow}
                 onOpenAlbum={handleOpenAlbum}
                 onOpenArtist={handleOpenArtist}
+                onRequest={(q) => navigate({ tab: "request", q })}
+              />
+            )}
+
+            {tab === "request" && (
+              <RequestView
+                query={route.q ?? ""}
+                setQuery={(q) => navigate({ tab: "request", q }, { replace: true })}
+                onClose={() => back({ tab: "search" })}
+                onOpenMovie={handleOpenMovie}
+                onOpenShow={(id) => handleOpenShow(id)}
               />
             )}
           </div>

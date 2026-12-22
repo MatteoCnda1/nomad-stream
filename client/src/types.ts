@@ -148,3 +148,33 @@ export interface SearchResults {
   albums: MediaItem[];
   tracks: MediaItem[];
 }
+
+// --- Demandes (page « Demander », par Seerr côté serveur) ---
+
+// none : à demander ; pending : en attente d'approbation ; processing : en cours de
+// téléchargement ; partial : en partie disponible ; available : disponible ; blocked : refusé
+export type RequestStatus = "none" | "pending" | "processing" | "partial" | "available" | "blocked";
+
+export interface RequestResult {
+  type: "movie" | "show";
+  tmdbId: number;
+  title: string;
+  originalTitle: string | null;
+  year: number | null;
+  overview: string;
+  poster: string | null;
+  status: RequestStatus;
+  plexId: string | null; // fiche Nomad quand le titre est (en partie) disponible
+}
+
+export interface RequestSeason {
+  number: number;
+  name: string;
+  episodes: number;
+  year: number | null;
+  status: RequestStatus;
+}
+
+export interface RequestShow extends RequestResult {
+  seasons: RequestSeason[];
+}

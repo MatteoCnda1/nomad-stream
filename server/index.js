@@ -21,6 +21,8 @@ import { searchRoutes } from "./routes/search.js";
 import { radioRoutes } from "./routes/radio.js";
 import { genreRoutes } from "./routes/genres.js";
 import { profileRoutes } from "./routes/profiles.js";
+import { requestRoutes } from "./routes/request.js";
+import { createSeerr } from "./seerr.js";
 import { createUserData } from "./userdata.js";
 import { createProgress } from "./progress.js";
 import { createLibrarySearch } from "./search.js";
@@ -135,6 +137,13 @@ app.use(genreRoutes({
 }));
 // Profils, playlists et « Ma liste » (#40). Hors des caches : ces données ne se recréent pas.
 app.use(profileRoutes({ userData, librarySearch }));
+// Demandes de films et séries absents de Plex, par Seerr (clé d'API gardée ici, jamais envoyée
+// au navigateur). Sans SEERR_URL et SEERR_API_KEY, la page « Demander » est masquée.
+app.use(requestRoutes({
+  seerr: createSeerr({ url: process.env.SEERR_URL, apiKey: process.env.SEERR_API_KEY }),
+  cache: createMemoryCache({ maxEntries: 200 }),
+  imageBase: process.env.TMDB_IMAGE_URL || "https://image.tmdb.org",
+}));
 app.use(streamRoutes({ plex }));
 app.use(imageRoutes({
   plex,
