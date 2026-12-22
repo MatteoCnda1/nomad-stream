@@ -37,7 +37,7 @@ interface ProfileContextType {
   closePicker: () => void;
   select: (id: string) => void;
   create: (name: string, color: string) => Promise<Profile>;
-  update: (id: string, fields: Partial<Pick<Profile, "name" | "color" | "plex">>) => Promise<void>;
+  update: (id: string, fields: Partial<Pick<Profile, "name" | "color" | "plex" | "seenNews">>) => Promise<void>;
   remove: (id: string) => Promise<void>;
   refresh: () => void;
 }
@@ -156,7 +156,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
     return profile;
   };
 
-  const update = async (id: string, fields: Partial<Pick<Profile, "name" | "color" | "plex">>) => {
+  const update = async (id: string, fields: Partial<Pick<Profile, "name" | "color" | "plex" | "seenNews">>) => {
     await updateProfile(id, fields);
     // Lien avec Plex : il change aussi pour les autres profils
     keepProfiles(await fetchProfiles());
