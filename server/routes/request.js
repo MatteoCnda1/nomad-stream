@@ -1,26 +1,36 @@
 // Demander un film ou une série absent de Plex (page « Demander ») : recherche TMDB, état de
 // chaque titre (disponible, en cours, à demander) et demande, par Seerr (voir seerr.js).
 // Sans SEERR_URL ni SEERR_API_KEY, la fonction est absente : { enabled: false } et 503.
+// Musique (albums, singles, titres) : service du LXC 103 (music-requests.js), absent sans
+// MUSIC_REQUEST_URL ni MUSIC_REQUEST_TOKEN ({ music: false }).
 import express from "express";
 import { POSTER_SIZES, SeerrError, isPosterFile } from "../seerr.js";
+import { MusicRequestError, formatMusicResult, isCoverUrl } from "../music-requests.js";
 
 const MAX_QUERY = 100;
 const MAX_PAGE = 20;
 const isTmdbId = (v) => /^\d{1,9}$/.test(String(v)) && Number(v) > 0;
+const MUSIC_KINDS = new Set(["album", "single", "ep", "song"]);
+const isMusicId = (kind, id) =>
+  typeof id === "string" && (kind === "song" ? /^[A-Za-z0-9_-]{11}$/ : /^MPREb_[A-Za-z0-9_-]{5,40}$/).test(id);
+const DISABLED = { enabled: false, search: async () => [] };
 
-export function requestRoutes({ seerr, cache, imageBase = "https://image.tmdb.org" }) {
+export function requestRoutes({ seerr, music = DISABLED, librarySearch = null, cache, imageBase = "https://image.tmdb.org" }) {
   const router = express.Router();
 
-  const handle = (fn) => async (req, res) => {
-    if (!seerr.enabled) return res.status(503).json({ error: "Demandes non configurées sur ce serveur", enabled: false });
+  // `service` : seerr (films, séries) ou music ; erreurs 4xx du service renvoyées telles quelles
+  const handle = (fn, service = seerr, label = "Seerr") => async (req, res) => {
+    if (!service.enabled) return res.status(503).json({ error: "Demandes non configurées sur ce serveur", enabled: false });
     try {
       await fn(req, res);
     } catch (error) {
-      const status = error instanceof SeerrError && error.status >= 400 && error.status < 500 ? error.status : 502;
-      if (status === 502) console.warn("Seerr :", error.message);
+      const known = error instanceof SeerrError || error instanceof MusicRequestError;
+      const status = known && error.status >= 400 && error.status < 500 ? error.status : 502;
+      if (status === 502) console.warn(`${label} :`, error.message);
       res.status(status).json({ error: error.message });
     }
   };
+  const musicHandle = (fn) => handle(fn, music, "Musique");
 
   // Fiche d'une série (saisons et état de chacune), gardée 30 s
   const showDetail = async (tmdbId) => {
@@ -32,7 +42,7 @@ export function requestRoutes({ seerr, cache, imageBase = "https://image.tmdb.or
     return show;
   };
 
-  router.get("/api/request/status", (req, res) => res.json({ enabled: seerr.enabled }));
+  router.get("/api/request/status", (req, res) => res.json({ enabled: seerr.enabled, music: music.enabled }));
 
   router.get("/api/request/search", handle(async (req, res) => {
     const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, MAX_QUERY) : "";
@@ -75,6 +85,49 @@ export function requestRoutes({ seerr, cache, imageBase = "https://image.tmdb.or
     console.log(`Demande ${type === "movie" ? "film" : "série"} TMDB ${id}${wanted ? ` (saisons ${wanted.join(", ")})` : ""}, profil ${req.nomadProfile?.id || "aucun"} : ${result.status}`);
     res.status(201).json({ ...result, ...(wanted && { seasons: wanted }) });
   }));
+
+  // --- Musique ---
+
+  // Albums, singles, EP et titres ; ce que Plex a déjà est « disponible » (index de recherche,
+  // attendu 3 s au plus : sans lui, seul l'état des demandes est connu). Gardé 10 s : l'état
+  // d'un téléchargement change vite.
+  router.get("/api/request/music/search", musicHandle(async (req, res) => {
+    const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, MAX_QUERY) : "";
+    if (!q) return res.json({ results: [] });
+    const key = `music_${q.toLowerCase()}`;
+    const cached = cache.get(key);
+    if (cached) return res.json(cached);
+    const [raw, index] = await Promise.all([music.search(q), librarySearch?.ready(3000).catch(() => null) ?? null]);
+    const result = { results: raw.map((r) => formatMusicResult(r, index)) };
+    cache.set(key, result, 10);
+    res.json(result);
+  }));
+
+  // { kind: "album" | "single" | "ep" | "song", id } : téléchargé dans l'ordre d'arrivée
+  router.post("/api/request/music", musicHandle(async (req, res) => {
+    const { kind, id } = req.body || {};
+    if (!MUSIC_KINDS.has(kind)) return res.status(400).json({ error: "kind invalide (album, single, ep ou song)" });
+    if (!isMusicId(kind, id)) return res.status(400).json({ error: "id invalide" });
+    const job = await music.request(kind, id);
+    cache.deletePrefix("music_");
+    console.log(`Demande musique ${kind} ${id}, profil ${req.nomadProfile?.id || "aucun"} : ${job?.status}`);
+    res.status(201).json(formatMusicResult({ kind, id, title: job?.title, artist: job?.artist, request: job }, null));
+  }));
+
+  // Pochettes de YouTube Music relayées (hôtes contrôlés)
+  router.get("/api/request/cover", async (req, res) => {
+    const u = typeof req.query.u === "string" ? req.query.u : "";
+    if (!isCoverUrl(u)) return res.status(400).end();
+    try {
+      const upstream = await fetch(u, { signal: AbortSignal.timeout(10000), redirect: "error" });
+      const contentType = upstream.headers.get("content-type") || "";
+      if (!upstream.ok || !contentType.startsWith("image/")) return res.status(502).end();
+      res.set({ "Content-Type": contentType, "Cache-Control": "public, max-age=604800, immutable" });
+      res.end(Buffer.from(await upstream.arrayBuffer()));
+    } catch {
+      res.status(502).end();
+    }
+  });
 
   // Affiches TMDB relayées (taille et nom de fichier contrôlés : pas d'autre page de TMDB)
   router.get("/api/request/poster/:size/:file", async (req, res) => {

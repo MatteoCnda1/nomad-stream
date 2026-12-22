@@ -23,6 +23,7 @@ import { genreRoutes } from "./routes/genres.js";
 import { profileRoutes } from "./routes/profiles.js";
 import { requestRoutes } from "./routes/request.js";
 import { createSeerr } from "./seerr.js";
+import { createMusicRequests } from "./music-requests.js";
 import { createUserData } from "./userdata.js";
 import { createProgress } from "./progress.js";
 import { createLibrarySearch } from "./search.js";
@@ -141,6 +142,9 @@ app.use(profileRoutes({ userData, librarySearch }));
 // au navigateur). Sans SEERR_URL et SEERR_API_KEY, la page « Demander » est masquée.
 app.use(requestRoutes({
   seerr: createSeerr({ url: process.env.SEERR_URL, apiKey: process.env.SEERR_API_KEY }),
+  // Albums, singles et titres : service du LXC 103 (services/music-request)
+  music: createMusicRequests({ url: process.env.MUSIC_REQUEST_URL, token: process.env.MUSIC_REQUEST_TOKEN }),
+  librarySearch,
   cache: createMemoryCache({ maxEntries: 200 }),
   imageBase: process.env.TMDB_IMAGE_URL || "https://image.tmdb.org",
 }));

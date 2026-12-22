@@ -1,4 +1,4 @@
-import { HubData, MediaItem, MediaDetail, ShowDetail, ArtistDetail, AlbumDetail, SearchResults, MusicGenre, GenreMix, RequestResult, RequestShow, RequestStatus } from "./types";
+import { HubData, MediaItem, MediaDetail, ShowDetail, ArtistDetail, AlbumDetail, SearchResults, MusicGenre, GenreMix, RequestResult, RequestShow, RequestStatus, MusicKind, MusicRequestResult } from "./types";
 
 const BASE_URL = "";
 
@@ -159,11 +159,17 @@ export async function searchArtists(query: string): Promise<MediaItem[]> {
 
 // --- Demandes de films et séries absents de Plex (Seerr, côté serveur) ---
 
-// Fonction présente sur ce serveur ? (absente sans Seerr configuré, ou hors connexion)
+// Demandes possibles sur ce serveur : films et séries (Seerr), musique (service du LXC 103).
+// Rien hors connexion.
+export async function fetchRequestFeatures(): Promise<{ enabled: boolean; music: boolean }> {
+  return cachedFetch<{ enabled: boolean; music?: boolean }>(`${BASE_URL}/api/request/status`, 300000)
+    .then((r) => ({ enabled: !!r.enabled, music: !!r.music }))
+    .catch(() => ({ enabled: false, music: false }));
+}
+
+// Page « Demander » présente ? (l'une ou l'autre des deux sortes de demandes)
 export async function fetchRequestsEnabled(): Promise<boolean> {
-  return cachedFetch<{ enabled: boolean }>(`${BASE_URL}/api/request/status`, 300000)
-    .then((r) => r.enabled)
-    .catch(() => false);
+  return fetchRequestFeatures().then((f) => f.enabled || f.music);
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -187,6 +193,19 @@ export async function sendRequest(body: { type: "movie" | "show"; tmdbId: number
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+  });
+}
+
+export async function searchMusicRequests(query: string): Promise<{ results: MusicRequestResult[] }> {
+  return requestJson(`${BASE_URL}/api/request/music/search?q=${encodeURIComponent(query)}`);
+}
+
+// Album, single, EP ou titre : téléchargé dans l'ordre d'arrivée, puis ajouté à la musique de Nomad
+export async function sendMusicRequest(kind: MusicKind, id: string): Promise<MusicRequestResult> {
+  return requestJson(`${BASE_URL}/api/request/music`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ kind, id }),
   });
 }
 

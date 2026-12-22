@@ -152,8 +152,9 @@ export interface SearchResults {
 // --- Demandes (page « Demander », par Seerr côté serveur) ---
 
 // none : à demander ; pending : en attente d'approbation ; processing : en cours de
-// téléchargement ; partial : en partie disponible ; available : disponible ; blocked : refusé
-export type RequestStatus = "none" | "pending" | "processing" | "partial" | "available" | "blocked";
+// téléchargement ; partial : en partie disponible ; available : disponible ; blocked : refusé ;
+// failed : téléchargement en échec (musique), la demande peut être refaite
+export type RequestStatus = "none" | "pending" | "processing" | "partial" | "available" | "blocked" | "failed";
 
 export interface RequestResult {
   type: "movie" | "show";
@@ -177,4 +178,22 @@ export interface RequestSeason {
 
 export interface RequestShow extends RequestResult {
   seasons: RequestSeason[];
+}
+
+// Musique demandée (service du LXC 103 : YouTube Music + yt-dlp)
+export type MusicKind = "album" | "single" | "ep" | "song";
+
+export interface MusicRequestResult {
+  type: "music";
+  kind: MusicKind;
+  id: string;
+  title: string;
+  artist: string;
+  year: number | null;
+  album: string | null; // titre seul : son album
+  cover: string | null;
+  status: RequestStatus;
+  plexAlbumId: string | null; // album Nomad qui le contient déjà
+  progress: { done: number; total: number } | null;
+  error: string | null;
 }

@@ -4,18 +4,24 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, ChevronLeft, Clock, Film, Loader2, Plus, Search, Tv, X } from "lucide-react";
 import { RequestResult, RequestSeason, RequestShow, RequestStatus } from "../types";
-import { clearApiCache, fetchRequestShow, searchRequests, sendRequest } from "../api";
+import { clearApiCache, fetchRequestFeatures, fetchRequestShow, searchRequests, sendRequest } from "../api";
 import { usePlaylist } from "../context/PlaylistContext";
 import { useHistoryOverlay } from "../router";
-import { PlayGlyph, Sk } from "../components/ui";
+import { Pills, PlayGlyph, Sk } from "../components/ui";
+import { MusicRequests } from "./MusicRequests";
 import { POSTER_GRID } from "../components/LibraryHeader";
+
+type RequestKind = "video" | "music";
 
 interface RequestViewProps {
   query: string;
   setQuery: (q: string) => void;
+  kind: RequestKind; // films et séries, ou musique
+  setKind: (kind: RequestKind) => void;
   onClose: () => void;
   onOpenMovie: (plexId: string) => void;
   onOpenShow: (plexId: string) => void;
+  onOpenAlbum: (plexId: string) => void;
 }
 
 const STATUS: Record<RequestStatus, { label: string; className: string }> = {
@@ -25,6 +31,7 @@ const STATUS: Record<RequestStatus, { label: string; className: string }> = {
   partial: { label: "En partie", className: "bg-ok/90 text-white" },
   available: { label: "Disponible", className: "bg-ok text-white" },
   blocked: { label: "Bloqué", className: "bg-surface3 text-muted" },
+  failed: { label: "Échec", className: "bg-accent text-white" },
 };
 
 export const StatusBadge: React.FC<{ status: RequestStatus; className?: string }> = ({ status, className = "" }) => (
@@ -250,7 +257,14 @@ const RequestSheet: React.FC<{
   );
 };
 
-export const RequestView: React.FC<RequestViewProps> = ({ query, setQuery, onClose, onOpenMovie, onOpenShow }) => {
+export const RequestView: React.FC<RequestViewProps> = ({ query, setQuery, kind: wantedKind, setKind, onClose, onOpenMovie, onOpenShow, onOpenAlbum }) => {
+  // Sortes de demandes que ce serveur accepte : un seul onglet s'il n'y en a qu'une
+  const [features, setFeatures] = useState<{ enabled: boolean; music: boolean } | null>(null);
+  useEffect(() => {
+    fetchRequestFeatures().then(setFeatures);
+  }, []);
+  const kind: RequestKind = features && !features.enabled && features.music ? "music" : features && !features.music ? "video" : wantedKind;
+  const isMusic = kind === "music";
   const [results, setResults] = useState<RequestResult[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -261,7 +275,7 @@ export const RequestView: React.FC<RequestViewProps> = ({ query, setQuery, onClo
   useHistoryOverlay("request-sheet", !!selected, () => setSelected(null));
 
   useEffect(() => {
-    if (!q) {
+    if (!q || isMusic) {
       setResults(null);
       setError(null);
       return;
@@ -281,7 +295,7 @@ export const RequestView: React.FC<RequestViewProps> = ({ query, setQuery, onClo
       }
     }, 350);
     return () => clearTimeout(timer);
-  }, [q]);
+  }, [q, isMusic]);
 
   const updateStatus = (r: RequestResult, status: RequestStatus) => {
     const same = (x: RequestResult) => x.type === r.type && x.tmdbId === r.tmdbId;
@@ -322,11 +336,27 @@ export const RequestView: React.FC<RequestViewProps> = ({ query, setQuery, onClo
       </div>
       <div className="hidden lg:block mb-6">
         <h1 className="text-[34px] lg:text-[40px] font-bold tracking-[-0.035em] leading-none">Demander</h1>
-        <p className="mt-2 text-[15px] text-muted">Un film ou une série qui manque ? Demandez-le : il se télécharge et arrive dans Nomad.</p>
+        <p className="mt-2 text-[15px] text-muted">
+          {isMusic ? "Un album ou un titre qui manque ? Demandez-le" : "Un film ou une série qui manque ? Demandez-le"} : il se télécharge et arrive dans Nomad.
+        </p>
       </div>
 
+      {features?.enabled && features.music && (
+        <Pills
+          label="Sorte de demande"
+          size="sm"
+          className="mb-4"
+          value={kind}
+          onChange={setKind}
+          options={[
+            { id: "video" as RequestKind, label: "Films et séries" },
+            { id: "music" as RequestKind, label: "Musique" },
+          ]}
+        />
+      )}
+
       <div className="relative max-w-[560px] mb-7">
-        <label className="sr-only" htmlFor="request-search">Chercher un film ou une série</label>
+        <label className="sr-only" htmlFor="request-search">{isMusic ? "Chercher un artiste, un album ou un titre" : "Chercher un film ou une série"}</label>
         <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-[18px] h-[18px] text-muted pointer-events-none" strokeWidth={2} />
         <input
           id="request-search"
@@ -334,7 +364,7 @@ export const RequestView: React.FC<RequestViewProps> = ({ query, setQuery, onClo
           autoFocus={!q}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Titre d'un film ou d'une série…"
+          placeholder={isMusic ? "Artiste, album ou titre…" : "Titre d'un film ou d'une série…"}
           className="w-full h-12 pl-11 pr-11 rounded-full border border-line bg-surface text-[15px] placeholder:text-faint outline-none focus:border-line2"
         />
         {query && (
@@ -349,7 +379,9 @@ export const RequestView: React.FC<RequestViewProps> = ({ query, setQuery, onClo
         )}
       </div>
 
-      {!q && (
+      {isMusic && <MusicRequests query={query} onOpenAlbum={onOpenAlbum} />}
+
+      {!isMusic && !q && (
         <div className="py-12 lg:py-20 text-center flex flex-col items-center">
           <div className="w-[88px] h-[88px] rounded-[28px] bg-card grid place-items-center">
             <Plus className="w-[38px] h-[38px] text-muted" strokeWidth={1.6} />
@@ -361,21 +393,21 @@ export const RequestView: React.FC<RequestViewProps> = ({ query, setQuery, onClo
         </div>
       )}
 
-      {q && error && (
+      {!isMusic && q && error && (
         <div role="alert" className="text-center py-16 text-muted">{error}</div>
       )}
 
-      {q && loading && !results && (
+      {!isMusic && q && loading && !results && (
         <div className={POSTER_GRID} aria-busy="true" aria-label="Recherche en cours">
           {Array.from({ length: 6 }, (_, i) => <Sk key={i} className="aspect-[2/3] rounded-[18px]" />)}
         </div>
       )}
 
-      {q && !error && results && results.length === 0 && !loading && (
+      {!isMusic && q && !error && results && results.length === 0 && !loading && (
         <div role="status" className="text-center py-16 text-muted">Aucun film ni série pour « {q} »</div>
       )}
 
-      {q && !error && results && results.length > 0 && (
+      {!isMusic && q && !error && results && results.length > 0 && (
         <div className={`${POSTER_GRID} transition-opacity ${loading ? "opacity-60" : ""}`} aria-busy={loading}>
           {results.map((r) => (
             <ResultCard key={`${r.type}-${r.tmdbId}`} result={r} onOpen={() => setSelected(r)} />

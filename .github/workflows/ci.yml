@@ -67,9 +67,20 @@ jobs:
         run: for f in *.js routes/*.js; do node --check "$f"; done
       - run: npm test
 
+  # Service de demandes de musique du LXC 103 (Python, sans dépendance pour les tests)
+  music-request:
+    name: Service musique (Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      # Python du runner (3.12 et plus) ; le LXC a 3.13
+      - run: python3 -m py_compile services/music-request/music_request.py
+      - run: python3 -m unittest discover -s services/music-request -v
+
   automerge:
     name: Fusion automatique
-    needs: [client, server]
+    needs: [client, server, music-request]
     if: >-
       github.event_name == 'pull_request' && !github.event.pull_request.draft
       && github.event.pull_request.head.repo.full_name == github.repository

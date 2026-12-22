@@ -107,6 +107,16 @@ ssh pve 'pct exec 105 -- tailscale debug netmap' | jq -c '.PacketFilter[] | {Src
 * Configuration dans `/etc/nomad-stream.env` : `SEERR_URL` et `SEERR_API_KEY` (clé de Seerr, jamais envoyée au navigateur). Sans elles, la page n'apparaît pas.
 * Limite : un film que Seerr croit disponible (fiche Plex restée après la perte du fichier) ne peut pas être redemandé par là.
 
+### Onglet Musique : albums, singles, EP et titres
+
+> Code : `services/music-request/` (service du LXC 103), `server/music-requests.js`, `client/src/views/MusicRequests.tsx`.
+
+* Onglet **Musique** de `/demander` (`/demander?type=musique`) : recherche sur **YouTube Music** (`ytmusicapi`), sorties de l'artiste cherché d'abord. Ce que Plex a déjà est « Disponible » et s'ouvre dans Nomad (même artiste et même titre, featuring ignoré, remix et live distincts).
+* La demande part au **service `music-request` du LXC 103** (`http://192.168.1.188:5057`, jeton `X-Nomad-Token`). Il télécharge une demande à la fois en MP3 320k avec yt-dlp, pose tags et pochette (mutagen), et range le résultat dans `/nas2/Music/<Artiste>/<Album>/<NN> - <Titre>.mp3`. L'écriture se fait en uid 1000 (NFS), puis Plex analyse ce seul dossier.
+* États : En attente, En cours (n / total titres), Disponible, **Échec** (raison affichée, « Réessayer »). Si YouTube bloque (« not a bot », 429), la demande s'arrête ; les titres déjà téléchargés sont sautés à la relance.
+* Pourquoi pas Spotify ni spotDL : l'API Spotify répond 403 (« Premium requis ») depuis début décembre 2026. Pourquoi pas Lidarr : en pause, peu de singles, import en échec sur les sorties françaises.
+* Installation : `./services/music-request/install.sh` depuis le laptop. Il crée le jeton, pose le service systemd et ajoute `MUSIC_REQUEST_URL` et `MUSIC_REQUEST_TOKEN` à `/etc/nomad-stream.env`, puis redémarre Nomad. État des demandes : `/opt/media/jobs/state/music-requests.json` ; journal : `/var/log/media-jobs/music-request.log`.
+
 ---
 
 ## 🎵 Bibliothèque musique : travail en cours, à reprendre
