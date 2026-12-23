@@ -50,7 +50,10 @@ struct Shelf: View {
                 Text(title).font(.title3.bold()).padding(.horizontal)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 12) {
-                        ForEach(items) { item in ItemLink(item: item) { PosterCard(item: item, width: 130, square: square) } }
+                        ForEach(items) { item in
+                            ItemLink(item: item) { PosterCard(item: item, width: 130, square: square) }
+                                .contextMenu { SaveMenuButton(item: item) }
+                        }
                     }
                     .padding(.horizontal)
                 }
