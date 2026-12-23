@@ -38,7 +38,7 @@ final class MusicLibrary {
     static let shared = MusicLibrary()
     nonisolated static let likedId = "pl_liked"
 
-    private(set) var playlists: [Playlist] = []
+    private(set) var playlists: [Playlist] = [] { didSet { syncDownloads() } }
     /// « Ma liste » : films, séries, albums, titres… du plus récent au plus ancien.
     private(set) var wishlist: [WishEntry] = []
     private(set) var recents: [PlayContext] = []
@@ -62,14 +62,27 @@ final class MusicLibrary {
         guard let profileId else { playlists = []; setWishlist([]); loaded = true; return }
         do {
             let data: ProfileData = try await API.shared.get("/api/profiles/\(profileId)/data")
+            // Playlists et liste arrivent ensemble : pas de synchronisation des téléchargements entre les deux
+            applying = true
+            defer { applying = false }
             playlists = data.playlists.filter { $0.id != Self.likedId }.sorted { ($0.updatedAt ?? 0) > ($1.updatedAt ?? 0) }
             setWishlist((data.wishlist ?? []).sorted { $0.savedAt > $1.savedAt })
             loaded = true
             error = nil
+            applying = false
+            syncDownloads()
             if let old = data.playlists.first(where: { $0.id == Self.likedId }) { migrate(old, profileId: profileId) }
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// Playlists téléchargées tenues à jour (titres likés compris), une fois les données du profil arrivées.
+    @ObservationIgnored private var applying = false
+
+    private func syncDownloads() {
+        guard loaded, !applying, let profileId else { return }
+        DownloadManager.shared.sync(profileId: profileId, playlists: playlists + [liked])
     }
 
     func playlist(_ id: String) -> Playlist? {
@@ -131,6 +144,7 @@ final class MusicLibrary {
     private func setWishlist(_ entries: [WishEntry]) {
         wishlist = entries
         savedIds = Set(entries.map(\.item.id))
+        syncDownloads()
         NotificationCenter.default.post(name: MusicPlayer.didChange, object: nil)
     }
 

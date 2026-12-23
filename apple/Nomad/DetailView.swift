@@ -68,6 +68,11 @@ struct DetailView: View {
             }
         }
         .navigationTitle(detail?.item.displayTitle ?? "")
+        .toolbar {
+            if let item = detail?.item, let url = DeepLink.webURL(for: item) {
+                ToolbarItem { ShareLink(item: url, subject: Text(item.displayTitle)) }
+            }
+        }
         .task { await load() }
         // Fin de lecture : la position de reprise a changé
         .onChange(of: presenter.request == nil) { _, closed in if closed { Task { await load() } } }
@@ -121,6 +126,7 @@ struct DownloadVideoButton: View {
     }
 
     private func start(_ quality: String) {
+        UserDefaults.standard.set(quality, forKey: "download.quality")
         downloads.download(video: detail, audioIndex: detail.defaultAudio?.index, quality: quality)
     }
 }
@@ -131,6 +137,10 @@ struct ShowView: View {
     @State private var detail: ShowDetail?
     @State private var group: EpisodeGroup?
     @State private var error: String?
+    /// Fiche d'un épisode demandée depuis son menu d'appui long.
+    @State private var openEpisode: String?
+    /// Téléchargements possibles sur ce serveur (version préparée par le serveur).
+    @State private var offline = false
 
     /// Épisodes rangés par arc (One Piece) ou par saison.
     enum EpisodeGroup: Hashable {
@@ -147,12 +157,17 @@ struct ShowView: View {
         List {
             if let detail {
                 Section {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 12) {
                         Poster(path: detail.show.art ?? detail.show.thumb, aspect: 16 / 9)
-                        let meta = [detail.show.isAnime ? "Animé" : "Série", detail.show.year.map(String.init),
-                                    detail.show.genres?.prefix(2).joined(separator: ", ")]
-                            .compactMap { $0 }.filter { !$0.isEmpty }
-                        Text(meta.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary)
+                        Text(detail.show.displayTitle).font(.title.bold())
+                        showMeta(detail)
+                        if let g = detail.show.genres, !g.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(g, id: \.self) { Text($0).font(.caption).padding(.horizontal, 10).padding(.vertical, 5).background(Theme.card, in: Capsule()) }
+                                }
+                            }
+                        }
                         if let next = upNext(detail) {
                             Button { presenter.play(next.episode, startAt: next.action == .resume ? nil : 0) } label: {
                                 Label("\(next.action.rawValue) · \(code(next.episode, arcs: detail.arcs != nil))", systemImage: "play.fill")
@@ -162,7 +177,10 @@ struct ShowView: View {
                             .controlSize(.large)
                         }
                         WishlistButton(item: detail.show)
-                        if let s = detail.show.summary, !s.isEmpty { Text(s).font(.callout) }
+                        if let s = detail.show.summary, !s.isEmpty { ExpandableText(text: s).font(.callout) }
+                        if let roles = detail.extras?.roles, !roles.isEmpty {
+                            (Text("Avec ").foregroundStyle(Theme.secondaryText) + Text(roles.joined(separator: ", "))).font(.subheadline)
+                        }
                     }
                 }
                 let groups = groups(detail)
@@ -177,18 +195,35 @@ struct ShowView: View {
                 }
                 Section {
                     ForEach(episodes(detail)) { ep in
-                        ItemLink(item: ep) {
-                            HStack {
-                                Poster(path: ep.thumb, aspect: 16 / 9).frame(width: 120)
-                                VStack(alignment: .leading) {
-                                    Text("\(ep.episodeNumber ?? 0). \(ep.displayTitle)").bold()
-                                    let meta = [ep.durationMinutes.map { "\($0) min" }, ep.watched == true ? "Vu" : nil].compactMap { $0 }
-                                    if !meta.isEmpty { Text(meta.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
-                                    if let p = ep.progressPercent, p > 0 { ProgressView(value: Double(p), total: 100) }
+                        HStack(alignment: .top, spacing: 12) {
+                            // Un toucher lance l'épisode, comme sur le web ; sa fiche est dans le menu
+                            Button { presenter.play(ep) } label: {
+                                HStack(alignment: .top, spacing: 12) {
+                                    Poster(path: ep.thumb, aspect: 16 / 9).frame(width: 120)
+                                        .overlay(alignment: .bottom) {
+                                            if let p = ep.progressPercent, p > 0 { ProgressView(value: Double(p), total: 100).tint(.accentColor).padding(4) }
+                                        }
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text("\(ep.episodeNumber ?? 0). \(ep.displayTitle)").bold().lineLimit(2)
+                                        let meta = [ep.durationMinutes.map { "\($0) min" }, ep.watched == true ? "Vu" : nil].compactMap { $0 }
+                                        if !meta.isEmpty { Text(meta.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary) }
+                                        if let sum = ep.summary, !sum.isEmpty {
+                                            Text(sum).font(.caption).foregroundStyle(Theme.secondaryText).lineLimit(2)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
                                 }
-                                Spacer()
+                                .contentShape(Rectangle())
                             }
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            if offline { EpisodeDownloadButton(episode: ep) }
+                        }
+                        .contextMenu {
+                            Button((ep.progressPercent ?? 0) > 0 ? "Reprendre" : "Lecture", systemImage: "play.fill") { presenter.play(ep) }
+                            if (ep.progressPercent ?? 0) > 0 {
+                                Button("Depuis le début", systemImage: "backward.end.fill") { presenter.play(ep, startAt: 0) }
+                            }
+                            Button("Voir la fiche", systemImage: "info.circle") { openEpisode = ep.id }
                         }
                     }
                 }
@@ -199,9 +234,32 @@ struct ShowView: View {
             }
         }
         .navigationTitle(detail?.show.displayTitle ?? "")
+        .toolbar {
+            if let show = detail?.show, let url = DeepLink.webURL(for: show) {
+                ToolbarItem { ShareLink(item: url, subject: Text(show.displayTitle)) }
+            }
+        }
+        .navigationDestination(item: $openEpisode) { id in DetailView(itemId: id) }
         .task { if detail == nil { await load() } }
+        .task {
+            let caps: TxAvailability? = try? await API.shared.get("/api/tx/available")
+            offline = caps?.offline == true
+        }
         // Fin de lecture : progression et épisode suivant à jour
         .onChange(of: presenter.request == nil) { _, closed in if closed { Task { await load() } } }
+    }
+
+    /// « Animé · 2019 · 50 arcs · 12 · Toei Animation », comme la fiche du web.
+    private func showMeta(_ d: ShowDetail) -> some View {
+        let seasons = d.seasons.filter { ($0.seasonNumber ?? 0) > 0 }.count
+        let count = d.arcs.map { "\($0.count) arc\($0.count > 1 ? "s" : "")" } ?? (seasons > 0 ? "\(seasons) saison\(seasons > 1 ? "s" : "")" : nil)
+        return HStack(spacing: 8) {
+            Text([d.show.isAnime ? "Animé" : "Série", d.show.year.map(String.init), count].compactMap { $0 }.joined(separator: " · "))
+            if let c = d.extras?.contentRating, !c.isEmpty { MetaBadge(text: c) }
+            if let studio = d.extras?.studio, !studio.isEmpty { Text("· \(studio)").lineLimit(1) }
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
     }
 
     /// Arcs d'abord (« Arc 1 · Romance Dawn (3) »), puis les saisons qui gardent des épisodes hors arc
@@ -340,6 +398,52 @@ private struct TechInfo: View {
                 Text(title).foregroundStyle(Theme.secondaryText).frame(width: 90, alignment: .leading)
                 Text(value)
             }
+        }
+    }
+}
+
+/// Téléchargement d'un épisode depuis sa ligne, dans la qualité choisie la dernière fois (comme le web).
+struct EpisodeDownloadButton: View {
+    let episode: MediaItem
+    @State private var downloads = DownloadManager.shared
+    @State private var loading = false
+
+    var body: some View {
+        Button(action: tap) {
+            Group {
+                if let e = downloads.status(of: episode.id) {
+                    switch e.state {
+                    case .ready: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor)
+                    case .failed: Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
+                    case .preparing, .downloading:
+                        ProgressView(value: max(0.02, e.progress)).progressViewStyle(.circular).controlSize(.small)
+                    }
+                } else if loading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.down.circle").foregroundStyle(Theme.secondaryText)
+                }
+            }
+            .font(.title3)
+            .frame(width: 32, height: 32)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Télécharger \(episode.displayTitle)")
+    }
+
+    private func tap() {
+        if let e = downloads.status(of: episode.id) {
+            if e.state == .failed { downloads.retry(e) }
+            return
+        }
+        loading = true
+        Task {
+            defer { loading = false }
+            guard let d: MediaDetail = try? await API.shared.get("/api/metadata/\(episode.id)") else {
+                MusicLibrary.shared.toast = "Téléchargement impossible"
+                return
+            }
+            downloads.download(video: d, audioIndex: d.defaultAudio?.index, quality: UserDefaults.standard.string(forKey: "download.quality") ?? "720p")
         }
     }
 }

@@ -79,7 +79,7 @@ struct PlaylistView: View {
                         PlaylistArt(playlist: pl, corner: 2)
                     }
                     CollectionActions(tracks: pl.tracks, context: context) {
-                        DownloadTracksButton(tracks: pl.tracks)
+                        PlaylistDownloadButton(playlist: pl)
                         Menu {
                             if !pl.isLiked {
                                 Button("Renommer", systemImage: "pencil") { newTitle = pl.title; renaming = true }

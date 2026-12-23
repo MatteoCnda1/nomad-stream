@@ -111,7 +111,10 @@ def episode(show, season, n, arc=None):
     ep = {"id": str(rid), "key": f"/library/metadata/{rid}", "type": "episode", "title": f"Épisode {n}",
           "seasonNumber": season, "episodeNumber": n, "durationMinutes": 24, "duration": 1440000,
           "thumb": thumb("thumb", rid, 320, 180), "grandparentTitle": show["title"], "showId": show["id"],
-          "grandparentThumb": show["thumb"], "anime": show.get("anime", False)}
+          "grandparentThumb": show["thumb"], "anime": show.get("anime", False),
+          "summary": "L'équipage reprend la mer et croise une vieille connaissance. Résumé inventé pour les captures."}
+    if n <= 6 and season == 1:
+        ep.update(watched=True, lastViewedAt=1_700_000_000_000 + n * 1000)
     if arc:
         ep["arc"] = {"number": arc[0], "title": arc[1]}
     return ep
@@ -120,16 +123,18 @@ def episode(show, season, n, arc=None):
 def show_detail(show_id):
     rid = int(show_id)
     anime = rid >= 6101
-    show = show_item(rid - (6101 if anime else 6001), anime)
+    show = {**show_item(rid - (6101 if anime else 6001), anime), "contentRating": "12", "studio": "Studio Démo",
+            "summary": "Une série inventée pour les captures d'écran. " * 5,
+            "roles": ["Mayumi Tanaka", "Kazuya Nakai", "Akemi Okamura", "Kappei Yamaguchi"]}
     if not anime:
         seasons = [{"id": f"{rid}{n}", "title": f"Saison {n}", "seasonNumber": n, "episodeCount": 8} for n in (1, 2)]
         eps = [episode(show, n, k) for n in (1, 2) for k in range(1, 9)]
-        eps[10].update(viewOffset=600000, progressPercent=40)
+        eps[10].update(viewOffset=600000, progressPercent=40, lastViewedAt=1_800_000_000_000)
         return {"show": show, "seasons": seasons, "episodes": eps}
     # 40 épisodes en ordre absolu dans la saison 1, plus une « Season 14 » parasite hors arcs
     arc_of = lambda n: [a for a in ARCS if a[0] <= n][-1]
     eps = [episode(show, 1, k, (ARCS.index(arc_of(k)) + 1, arc_of(k)[1])) for k in range(1, 41)]
-    eps[33].update(viewOffset=600000, progressPercent=40)
+    eps[33].update(viewOffset=600000, progressPercent=40, lastViewedAt=1_800_000_000_000)
     eps += [episode(show, 14, k) for k in (1, 2)]
     arcs = []
     for i, (start, title) in enumerate(ARCS):
@@ -331,7 +336,7 @@ def route(method, path, query):
         first = next((r[k][0] for k in ("artists", "albums", "tracks", "movies") if r[k]), None)
         return {**r, "top": first}
     if path == "/api/tx/available":
-        return {"available": False, "offline": False}
+        return {"available": False, "offline": True}
     if path in ("/api/timeline", "/api/playback/log"):
         return {}
     return None

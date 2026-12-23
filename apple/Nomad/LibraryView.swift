@@ -45,6 +45,7 @@ struct LibraryView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], spacing: 16) {
                 ForEach(items) { item in
                     ItemLink(item: item) { PosterCard(item: item) }
+                        .contextMenu { SaveMenuButton(item: item) }
                         .onAppear { if item.id == items.last?.id { Task { await loadMore() } } }
                 }
             }

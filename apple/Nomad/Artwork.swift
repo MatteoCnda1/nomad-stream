@@ -128,6 +128,26 @@ final class Artwork {
 }
 
 /// Pochette carrée (ou ronde pour un artiste), chargée avec les cookies et mise en cache.
+/// Image qui remplit tout son cadre (carrousel « À la une »), rognée au besoin.
+struct FillImage: View {
+    let path: String?
+
+    @State private var image: PlatformImage?
+
+    var body: some View {
+        Color.clear
+            .overlay {
+                if let image = image ?? Artwork.shared.cached(path) {
+                    Image(platformImage: image).resizable().scaledToFill()
+                } else {
+                    LinearGradient(colors: [Color(white: 0.22), Color(white: 0.12)], startPoint: .top, endPoint: .bottom)
+                }
+            }
+            .clipped()
+            .task(id: path) { image = await Artwork.shared.image(path) }
+    }
+}
+
 struct Cover: View {
     let path: String?
     var placeholder = "music.note"

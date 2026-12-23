@@ -44,6 +44,7 @@ extension View {
             case .request: RequestView()
             case .account: AccountView()
             case .movie(let id): DetailView(itemId: id)
+            case .downloads: DownloadsView()
             }
         }
     }
@@ -56,6 +57,7 @@ enum AppRoute: Hashable {
     case request
     case account
     case movie(String)
+    case downloads
 }
 
 // MARK: Ligne de titre
@@ -277,6 +279,51 @@ struct DownloadTracksButton: View {
         .buttonStyle(.plain)
         .disabled(done || tracks.isEmpty)
         .accessibilityLabel(done ? "Téléchargé" : "Télécharger")
+    }
+}
+
+/// Playlist téléchargée et tenue à jour, comme sur le web : anneau pendant le téléchargement,
+/// pastille pleine ensuite ; un nouvel appui propose de la retirer de l'appareil.
+struct PlaylistDownloadButton: View {
+    let playlist: Playlist
+    @Environment(Session.self) private var session
+    @State private var downloads = DownloadManager.shared
+    @State private var confirmRemove = false
+
+    var body: some View {
+        let synced = downloads.isSynced(playlist.id, profileId: session.profile?.id)
+        let p = downloads.progress(of: playlist)
+        Button {
+            guard let pid = session.profile?.id else { return }
+            if synced { confirmRemove = true; return }
+            if p.total == 0 { MusicLibrary.shared.toast = "Aucun titre à télécharger"; return }
+            downloads.enableSync(playlist, profileId: pid)
+            MusicLibrary.shared.toast = "Téléchargement de « \(playlist.title) »"
+        } label: {
+            ZStack {
+                if synced, p.done < p.total {
+                    Circle().stroke(Color.accentColor.opacity(0.25), lineWidth: 2.5)
+                    Circle().trim(from: 0, to: CGFloat(p.done) / CGFloat(max(p.total, 1)))
+                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Text("\(Int(Double(p.done) / Double(max(p.total, 1)) * 100))").font(.system(size: 9, weight: .bold).monospacedDigit())
+                } else {
+                    Image(systemName: synced ? "arrow.down.circle.fill" : "arrow.down.circle")
+                        .font(.title2)
+                        .foregroundStyle(synced ? Color.accentColor : Theme.secondaryText)
+                }
+            }
+            .frame(width: 28, height: 28)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(!synced ? "Télécharger la playlist" : p.done < p.total ? "Téléchargement : \(p.done) sur \(p.total). Retirer de l'appareil" : "Playlist téléchargée. Retirer de l'appareil")
+        .confirmationDialog("Retirer « \(playlist.title) » de l'appareil ?", isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("Retirer", role: .destructive) {
+                if let pid = session.profile?.id { downloads.disableSync(playlist.id, profileId: pid) }
+            }
+        } message: {
+            Text("Ses titres seront effacés de l'appareil, sauf ceux d'une autre playlist téléchargée ou téléchargés à part.")
+        }
     }
 }
 

@@ -50,6 +50,8 @@ struct MainView: View {
                 }
             }
             .task(id: session.profile?.id) { await MusicLibrary.shared.refresh() }
+            // nomad://films/123 et autres adresses de l'appli web
+            .onOpenURL { url in if let link = DeepLink(url: url) { open(link) } }
             .task(id: session.showsRequestNews) {
                 guard session.showsRequestNews else { showNews = false; return }
                 #if DEBUG
@@ -107,7 +109,7 @@ struct MainView: View {
     }
 
     private var home: some View {
-        NavigationStack(path: $homePath) { HomeView().musicDestinations() }.withMiniPlayer()
+        NavigationStack(path: $homePath) { HomeView(path: $homePath).musicDestinations() }.withMiniPlayer()
     }
 
     /// Films, séries et animés dans un seul onglet, avec un sélecteur en haut (iPhone).
@@ -136,6 +138,34 @@ struct MainView: View {
 
     private var requests: some View {
         NavigationStack { RequestView().musicDestinations() }.withMiniPlayer()
+    }
+
+    /// Lien ouvert de l'extérieur : l'onglet de la rubrique, puis la fiche demandée.
+    private func open(_ link: DeepLink) {
+        func push(_ route: any Hashable) {
+            tab = .home
+            homePath = NavigationPath()
+            homePath.append(route)
+        }
+        func catalog(_ kind: LibraryView.Kind, _ regular: MainTab) {
+            if compact { videoKind = kind; tab = .videos } else { tab = regular }
+        }
+        switch link {
+        case .home: tab = .home
+        case .movies(let id): if let id { push(AppRoute.movie(id)) } else { catalog(.movies, .movies) }
+        case .shows(let id): if let id { push(AppRoute.show(id)) } else { catalog(.shows, .shows) }
+        case .anime(let id): if let id { push(AppRoute.show(id)) } else { catalog(.anime, .anime) }
+        case .album(let id): tab = .music; musicPath = NavigationPath(); musicPath.append(MusicRoute.album(id))
+        case .artist(let id): tab = .music; musicPath = NavigationPath(); musicPath.append(MusicRoute.artist(id: id, name: ""))
+        case .playlist(let id): tab = .music; musicPath = NavigationPath(); musicPath.append(MusicRoute.playlist(id))
+        case .music: tab = .music
+        case .search: tab = .search
+        case .request:
+            if !compact, session.requestsEnabled { tab = .request } else { push(AppRoute.request) }
+        case .wishlist: tab = .wishlist
+        case .account: push(AppRoute.account)
+        case .downloads: push(AppRoute.downloads)
+        }
     }
 
     /// « Essayer » de l'annonce : onglet Demander (iPad, Mac), sinon la page ouverte depuis l'accueil.
@@ -200,6 +230,10 @@ enum Demo {
             player.play(album.tracks, startAt: 2, context: ctx)
             if let other { player.addToQueue(Array(other.tracks.prefix(2))) }
         }
+        // Playlist téléchargée (bouton et page Téléchargements)
+        if ["playlist", "downloads"].contains(screen), let pl = library.playlists.first, let pid = session.profile?.id {
+            DownloadManager.shared.enableSync(pl, profileId: pid)
+        }
         try? await Task.sleep(for: .seconds(1))
         if !["nowplaying", "queue"].contains(screen) { player.pause() }
         switch screen {
@@ -214,6 +248,12 @@ enum Demo {
             try? await Task.sleep(for: .milliseconds(300))
             videosPath.wrappedValue.append(AppRoute.show("6101"))
         case "wishlist": tab.wrappedValue = .wishlist
+        case "series":
+            tab.wrappedValue = .home
+            homePath.wrappedValue.append(AppRoute.show("6001"))
+        case "downloads":
+            tab.wrappedValue = .home
+            homePath.wrappedValue.append(AppRoute.downloads)
         case "movie":
             tab.wrappedValue = .home
             homePath.wrappedValue.append(AppRoute.movie("5001"))

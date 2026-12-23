@@ -14,6 +14,18 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<!-- Liens nomad://films/123 (mêmes chemins que l'appli web) -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.matteocnda.nomad</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>nomad</string>
+			</array>
+		</dict>
+	</array>
 	<!-- Scène CarPlay (autorisation CarPlay audio accordée par Apple) -->
 	<key>UIApplicationSceneManifest</key>
 	<dict>

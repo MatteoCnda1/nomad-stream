@@ -74,7 +74,7 @@ jobs:
           xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 \
             --cellularBars 4 --wifiBars 3 || true
           mkdir -p "$RUNNER_TEMP/captures"
-          for screen in home anime arcs wishlist music library album artist playlist genre nowplaying queue search searchresults movie account profiles profileedit request requestshow news; do
+          for screen in home anime arcs wishlist music library album artist playlist genre nowplaying queue search searchresults movie series downloads account profiles profileedit request requestshow news; do
             xcrun simctl terminate "$UDID" com.matteocnda.nomad 2>/dev/null || true
             xcrun simctl launch "$UDID" com.matteocnda.nomad -serverURL http://localhost:8765 \
               -profileId p_000000000001 -demoScreen "$screen" >/dev/null

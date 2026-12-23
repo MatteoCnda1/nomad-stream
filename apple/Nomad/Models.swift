@@ -252,6 +252,34 @@ struct ShowDetail: Decodable {
     let episodes: [MediaItem]
     /// Arcs présents (seulement pour une série rangée par arcs, comme One Piece).
     let arcs: [ShowArc]?
+    /// Textes de la fiche de la série (absents des listes).
+    let extras: ShowExtras?
+
+    private enum Keys: String, CodingKey { case show, seasons, episodes, arcs }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        show = try c.decode(MediaItem.self, forKey: .show)
+        seasons = (try? c.decodeIfPresent([Season].self, forKey: .seasons)) ?? []
+        episodes = (try? c.decodeIfPresent([MediaItem].self, forKey: .episodes)) ?? []
+        arcs = try? c.decodeIfPresent([ShowArc].self, forKey: .arcs)
+        extras = try? c.decodeIfPresent(ShowExtras.self, forKey: .show)
+    }
+}
+
+struct ShowExtras: Decodable {
+    let contentRating: String?
+    let studio: String?
+    let roles: [String]?
+
+    private enum Keys: String, CodingKey { case contentRating, studio, roles }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Keys.self)
+        contentRating = try? c.decodeIfPresent(String.self, forKey: .contentRating)
+        studio = try? c.decodeIfPresent(String.self, forKey: .studio)
+        roles = try? c.decodeIfPresent([String].self, forKey: .roles)
+    }
 }
 
 struct EpisodeArc: Codable, Hashable {
