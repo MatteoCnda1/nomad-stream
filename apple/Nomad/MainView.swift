@@ -204,7 +204,7 @@ enum Demo {
         if !["nowplaying", "queue"].contains(screen) { player.pause() }
         switch screen {
         case "home": tab.wrappedValue = .home
-        case "search": tab.wrappedValue = .search
+        case "search", "searchresults": tab.wrappedValue = .search
         case "anime":
             videoKind.wrappedValue = .anime
             tab.wrappedValue = .videos
@@ -214,6 +214,9 @@ enum Demo {
             try? await Task.sleep(for: .milliseconds(300))
             videosPath.wrappedValue.append(AppRoute.show("6101"))
         case "wishlist": tab.wrappedValue = .wishlist
+        case "movie":
+            tab.wrappedValue = .home
+            homePath.wrappedValue.append(AppRoute.movie("5001"))
         case "account":
             tab.wrappedValue = .home
             homePath.wrappedValue.append(AppRoute.account)

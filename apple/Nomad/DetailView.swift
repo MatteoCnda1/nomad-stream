@@ -13,10 +13,15 @@ struct DetailView: View {
                 let item = detail.item
                 VStack(alignment: .leading, spacing: 16) {
                     Poster(path: item.art ?? item.thumb, aspect: 16 / 9)
-                    Text(item.displayTitle).font(.title.bold())
-                    HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.displayTitle).font(.title.bold())
+                        if let t = detail.tagline, !t.isEmpty { Text(t).font(.subheadline).italic().foregroundStyle(Theme.secondaryText) }
+                    }
+                    HStack(spacing: 10) {
                         if let s = item.subtitle { Text(s) }
-                        if let d = item.durationMinutes, d > 0 { Text("\(d) min") }
+                        if let d = item.durationMinutes, d > 0 { Text(formatMinutes(d)) }
+                        if let c = detail.contentRating, !c.isEmpty { MetaBadge(text: c) }
+                        if let r = detail.resolutionLabel { MetaBadge(text: r) }
                         if let r = item.rating { Label(String(format: "%.1f", r), systemImage: "star.fill") }
                     }
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -33,7 +38,14 @@ struct DetailView: View {
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
                         if resume {
-                            if let p = item.progressPercent { ProgressView(value: Double(p), total: 100) }
+                            if let p = item.progressPercent {
+                                HStack(spacing: 10) {
+                                    ProgressView(value: Double(p), total: 100)
+                                    if let d = item.duration, let o = item.viewOffset, d > o {
+                                        Text("\(max(1, (d - o) / 60000)) min restantes").font(.caption).foregroundStyle(Theme.secondaryText).fixedSize()
+                                    }
+                                }
+                            }
                             Button { presenter.play(item, startAt: 0) } label: {
                                 Label("Depuis le début", systemImage: "backward.end.fill").frame(maxWidth: .infinity)
                             }
@@ -42,13 +54,10 @@ struct DetailView: View {
                         WishlistButton(item: item)
                         DownloadVideoButton(detail: detail)
                     }
-                    if let s = item.summary, !s.isEmpty { Text(s) }
-                    if !detail.audioStreams.isEmpty {
-                        Text("Audio : " + detail.audioStreams.map(\.label).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if !detail.subtitleStreams.isEmpty {
-                        Text("Sous-titres : " + detail.subtitleStreams.map(\.label).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
-                    }
+                    if let s = item.summary, !s.isEmpty { ExpandableText(text: s) }
+                    if !detail.directors.isEmpty { credit(detail.directors.count > 1 ? "Réalisation" : "Réalisé par", detail.directors) }
+                    if !detail.roles.isEmpty { credit("Avec", detail.roles) }
+                    TechInfo(detail: detail)
                 }
                 .padding()
                 .frame(maxWidth: 800)
@@ -62,6 +71,11 @@ struct DetailView: View {
         .task { await load() }
         // Fin de lecture : la position de reprise a changé
         .onChange(of: presenter.request == nil) { _, closed in if closed { Task { await load() } } }
+    }
+
+    private func credit(_ title: String, _ names: [String]) -> some View {
+        (Text(title + " ").foregroundStyle(Theme.secondaryText) + Text(names.joined(separator: ", ")))
+            .font(.subheadline)
     }
 
     private func load() async {
@@ -263,5 +277,69 @@ struct ShowView: View {
             }
             error = nil
         } catch { if detail == nil { self.error = error.localizedDescription } }
+    }
+}
+
+/// « 2 h 15 » plutôt que « 135 min ».
+func formatMinutes(_ m: Int) -> String {
+    m < 60 ? "\(m) min" : m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(String(format: "%02d", m % 60))"
+}
+
+/// Classification ou définition, encadrée comme sur le web.
+struct MetaBadge: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.secondary.opacity(0.6)))
+    }
+}
+
+/// Résumé replié sur quatre lignes, « Plus » pour tout lire.
+struct ExpandableText: View {
+    let text: String
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(text).lineLimit(expanded ? nil : 4)
+            if !expanded, text.count > 220 {
+                Button("Plus") { withAnimation { expanded = true } }
+                    .font(.subheadline.weight(.semibold))
+            }
+        }
+    }
+}
+
+/// Infos techniques repliables : fichier, pistes audio et sous-titres.
+private struct TechInfo: View {
+    let detail: MediaDetail
+
+    var body: some View {
+        DisclosureGroup("Infos techniques") {
+            VStack(alignment: .leading, spacing: 6) {
+                row("Fichier", [detail.container?.uppercased(), detail.resolutionLabel].compactMap { $0 }.joined(separator: " · "))
+                row("Vidéo", detail.videoCodec?.uppercased())
+                row("Son", detail.audioCodec?.uppercased())
+                row("Débit", detail.bitrate.map { String(format: "%.1f Mb/s", Double($0) / 1000) })
+                row("Audio", detail.audioStreams.map(\.label).joined(separator: ", "))
+                row("Sous-titres", detail.subtitleStreams.map(\.label).joined(separator: ", "))
+            }
+            .padding(.top, 6)
+        }
+        .font(.subheadline)
+        .tint(.secondary)
+    }
+
+    @ViewBuilder private func row(_ title: String, _ value: String?) -> some View {
+        if let value, !value.isEmpty {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).foregroundStyle(Theme.secondaryText).frame(width: 90, alignment: .leading)
+                Text(value)
+            }
+        }
     }
 }

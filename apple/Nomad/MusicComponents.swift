@@ -43,6 +43,7 @@ extension View {
             case .wishlist: WishlistView()
             case .request: RequestView()
             case .account: AccountView()
+            case .movie(let id): DetailView(itemId: id)
             }
         }
     }
@@ -54,6 +55,7 @@ enum AppRoute: Hashable {
     case wishlist
     case request
     case account
+    case movie(String)
 }
 
 // MARK: Ligne de titre

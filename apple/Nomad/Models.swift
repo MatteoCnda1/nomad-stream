@@ -162,10 +162,18 @@ struct MediaDetail: Decodable {
     let audioStreams: [StreamTrack]
     let subtitleStreams: [StreamTrack]
     let directStreamUrl: String?
+    // Textes de la fiche, comme sur le web (absents des listes)
+    let tagline: String?
+    let contentRating: String?
+    let studio: String?
+    let videoResolution: String?
+    let directors: [String]
+    let roles: [String]
 
     private enum Keys: String, CodingKey {
         case container, videoCodec, audioCodec, bitrate, missing, mediaIndex, creditsStart
         case audioStreams, subtitleStreams, directStreamUrl
+        case tagline, contentRating, studio, videoResolution, directors, roles
     }
 
     init(from decoder: Decoder) throws {
@@ -181,6 +189,20 @@ struct MediaDetail: Decodable {
         audioStreams = (try? c.decodeIfPresent([StreamTrack].self, forKey: .audioStreams)) ?? []
         subtitleStreams = (try? c.decodeIfPresent([StreamTrack].self, forKey: .subtitleStreams)) ?? []
         directStreamUrl = try c.flexString(.directStreamUrl)
+        tagline = try? c.flexString(.tagline)
+        contentRating = try? c.flexString(.contentRating)
+        studio = try? c.flexString(.studio)
+        videoResolution = try? c.flexString(.videoResolution)
+        directors = (try? c.decodeIfPresent([String].self, forKey: .directors)) ?? []
+        roles = (try? c.decodeIfPresent([String].self, forKey: .roles)) ?? []
+    }
+
+    /// Badge de définition : 4K, 1080p, 720p, SD.
+    var resolutionLabel: String? {
+        guard let r = videoResolution?.lowercased(), !r.isEmpty else { return nil }
+        if r == "4k" { return "4K" }
+        if r == "sd" { return "SD" }
+        return Int(r).map { "\($0)p" } ?? r.uppercased()
     }
 
     var defaultAudio: StreamTrack? { audioStreams.first { $0.selected == true } ?? audioStreams.first }
@@ -264,8 +286,10 @@ struct SearchResult: Decodable {
     let artists: [MediaItem]
     let albums: [MediaItem]
     let tracks: [MediaItem]
+    /// Meilleur résultat, tous types confondus (absent sur un serveur ancien).
+    let top: MediaItem?
 
-    private enum CodingKeys: String, CodingKey { case movies, shows, artists, albums, tracks }
+    private enum CodingKeys: String, CodingKey { case movies, shows, artists, albums, tracks, top }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -274,6 +298,7 @@ struct SearchResult: Decodable {
         artists = (try? c.decodeIfPresent([MediaItem].self, forKey: .artists)) ?? []
         albums = (try? c.decodeIfPresent([MediaItem].self, forKey: .albums)) ?? []
         tracks = (try? c.decodeIfPresent([MediaItem].self, forKey: .tracks)) ?? []
+        top = try? c.decodeIfPresent(MediaItem.self, forKey: .top)
     }
 
     var isEmpty: Bool { movies.isEmpty && shows.isEmpty && artists.isEmpty && albums.isEmpty && tracks.isEmpty }

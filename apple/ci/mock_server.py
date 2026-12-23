@@ -245,6 +245,17 @@ def route(method, path, query):
     if method == "PATCH" and path.startswith("/api/profiles/"):
         pid = path.rsplit("/", 1)[1]
         return next((p for p in PROFILES if p["id"] == pid), None)
+    m = re.fullmatch(r"/api/metadata/(50\d\d)", path)
+    if m:
+        i = int(m.group(1)) - 5001
+        return {**video(i, "movie"), "durationMinutes": 110, "rating": 7.8, "genres": ["Thriller", "Drame"],
+                "summary": "Un film inventé pour les captures d'écran. " * 6,
+                "tagline": "Le dernier départ, sans retour.", "contentRating": "12", "studio": "Studio Démo",
+                "directors": ["Camille Durand"], "roles": ["Inès Moreau", "Paul Lefèvre", "Sami Benali", "Léna Roux"],
+                "container": "mkv", "videoCodec": "hevc", "audioCodec": "eac3", "bitrate": 8200, "videoResolution": "1080",
+                "audioStreams": [{"id": 1, "index": 1, "language": "Français", "languageCode": "fra", "codec": "eac3", "channels": 6, "selected": True},
+                                 {"id": 2, "index": 2, "language": "English", "languageCode": "eng", "codec": "eac3", "channels": 6}],
+                "subtitleStreams": [{"id": 3, "index": 3, "language": "Français", "languageCode": "fra", "codec": "srt"}], "missing": False}
     if path == "/api/status":
         return {"status": "online", "serverName": "Nomad Démo", "plexUrl": "http://plex:32400", "version": "1.41.3"}
     if path == "/api/request/status":
@@ -313,10 +324,12 @@ def route(method, path, query):
     if path == "/api/search":
         q = query.get("q", [""])[0].lower()
         match = lambda s: q in (s or "").lower()
-        return {"movies": [v for v in (video(i, "movie") for i in range(10)) if match(v["title"])],
-                "shows": [], "artists": [artist_item(i) for i in range(len(ARTISTS)) if match(ARTISTS[i][0])],
-                "albums": [x for a in range(len(ARTISTS)) for x in albums_of(a) if match(x["title"])],
-                "tracks": [t for t in all_tracks() if match(t["title"])][:20]}
+        r = {"movies": [v for v in (video(i, "movie") for i in range(10)) if match(v["title"])],
+             "shows": [], "artists": [artist_item(i) for i in range(len(ARTISTS)) if match(ARTISTS[i][0])],
+             "albums": [x for a in range(len(ARTISTS)) for x in albums_of(a) if match(x["title"])],
+             "tracks": [t for t in all_tracks() if match(t["title"])][:20]}
+        first = next((r[k][0] for k in ("artists", "albums", "tracks", "movies") if r[k]), None)
+        return {**r, "top": first}
     if path == "/api/tx/available":
         return {"available": False, "offline": False}
     if path in ("/api/timeline", "/api/playback/log"):
