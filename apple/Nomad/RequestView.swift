@@ -342,6 +342,7 @@ struct RequestNewsSheet: View {
         VStack(alignment: .leading, spacing: 18) {
             Image(systemName: "plus.circle.fill").font(.system(size: 44)).foregroundStyle(Color.accentColor)
             Text("Nouveau : demandez les films et séries qui manquent").font(.title2.bold())
+                .fixedSize(horizontal: false, vertical: true)
             VStack(alignment: .leading, spacing: 12) {
                 point(1, "Cherchez un titre absent de Nomad.")
                 point(2, "Demandez-le. Pour une série, cochez les saisons voulues.")
@@ -351,6 +352,7 @@ struct RequestNewsSheet: View {
             Text("Sur iPhone : depuis la Recherche, « Pas dans la bibliothèque ? Demander ».")
                 .font(.footnote)
                 .foregroundStyle(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             HStack(spacing: 12) {
                 Button { session.markRequestNewsSeen() } label: { Text("Compris").frame(maxWidth: .infinity) }
@@ -364,7 +366,7 @@ struct RequestNewsSheet: View {
             .controlSize(.large)
         }
         .padding(24)
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .onDisappear { if session.showsRequestNews { session.markRequestNewsSeen() } }
     }
 
@@ -374,7 +376,7 @@ struct RequestNewsSheet: View {
                 .font(.subheadline.bold())
                 .frame(width: 24, height: 24)
                 .background(Theme.elevated, in: Circle())
-            Text(text)
+            Text(text).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

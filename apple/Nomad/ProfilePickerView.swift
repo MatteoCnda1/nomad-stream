@@ -29,7 +29,7 @@ struct ProfilePickerView: View {
                                 ProfileAvatar(name: p.name, color: p.color, size: 110)
                                     .overlay {
                                         if managing {
-                                            RoundedRectangle(cornerRadius: 22).fill(.black.opacity(0.45))
+                                            RoundedRectangle(cornerRadius: 22).fill(.black.opacity(0.6))
                                             Image(systemName: "pencil").font(.title.bold()).foregroundStyle(.white)
                                         }
                                     }
