@@ -47,6 +47,8 @@ final class VideoSession {
     var audioId: Int?
     var subtitleId: Int?
     var quality: VideoQuality = .saved
+    /// Mesures de la lecture (panneau Statistiques, bilan envoyé au serveur à la fermeture).
+    private(set) var tracker: PlaybackTracker
 
     private let request: PlayRequest
     private var itemId: String
@@ -61,6 +63,7 @@ final class VideoSession {
     private var statusObservation: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
     private var timers: [Timer] = []
+    private var controlObservation: NSKeyValueObservation?
     private var countdownTask: Task<Void, Never>?
     private var closed = false
     /// Passer à l'épisode suivant (fourni par la vue : nouvelle requête).
@@ -71,6 +74,8 @@ final class VideoSession {
         itemId = request.itemId
         localFile = request.localFile
         title = request.fallbackTitle ?? ""
+        tracker = PlaybackTracker(itemId: request.itemId)
+        tracker.summary.title = request.fallbackTitle
         #if os(iOS)
         player.allowsExternalPlayback = true
         #endif
@@ -89,6 +94,8 @@ final class VideoSession {
                 title = saved.item.displayTitle
                 position = request.startAt ?? saved.position
             }
+            tracker.summary.title = title
+            tracker.loading(mode: "local", quality: nil)
             play(url: localFile, at: position)
             detail = try? await API.shared.get("/api/metadata/\(itemId)")
             return
@@ -97,6 +104,7 @@ final class VideoSession {
             let d: MediaDetail = try await API.shared.get("/api/metadata/\(itemId)")
             detail = d
             title = d.item.isEpisode ? "\(d.item.grandparentTitle ?? "") · \(d.item.displayTitle)" : d.item.displayTitle
+            tracker.summary.title = title
             audioId = d.defaultAudio?.id
             subtitleId = d.defaultSubtitle?.id
             if d.missing == true { return fail("Le fichier de ce titre n'est plus sur le disque du serveur.") }
@@ -114,6 +122,13 @@ final class VideoSession {
         tracksChanged = true
         VideoQuality.saved = quality
         Task { await load(at: currentTime) }
+    }
+
+    /// Requête du panneau Statistiques pour l'état du transcodeur.
+    var statsQuery: String? {
+        if let txJob { return "job=\(txJob)" }
+        if let plexSession { return "session=\(plexSession)" }
+        return nil
     }
 
     func retry() {
@@ -136,6 +151,7 @@ final class VideoSession {
         if wantsOriginal, !directRefused, defaultAudio, !subtitles, canDirectPlay(d), let path = d.directStreamUrl {
             mode = .direct
             status = "Lecture directe…"
+            tracker.loading(mode: "direct", quality: "original")
             play(url: API.shared.url(path), at: start)
             return
         }
@@ -154,6 +170,7 @@ final class VideoSession {
                 if let locked = tx.variants.first(where: { $0.id == quality.rawValue }) {
                     path = "/api/tx/\(tx.job)/v\(locked.index)/index.m3u8"
                 }
+                tracker.loading(mode: "abr", quality: quality == .auto ? nil : quality.rawValue)
                 play(url: API.shared.url(path), at: start)
                 return
             } catch let e as APIError where e.status == 503 {
@@ -172,6 +189,7 @@ final class VideoSession {
         plexSession = session
         mode = .plex
         status = "Préparation du flux \(q)…"
+        tracker.loading(mode: "hls", quality: q)
         var comps = URLComponents(url: API.shared.url("/api/stream/hls/start.m3u8"), resolvingAgainstBaseURL: false)!
         var query = [
             URLQueryItem(name: "id", value: d.item.id),
@@ -228,6 +246,7 @@ final class VideoSession {
             player.play()
         case .failed:
             let message = item.error?.localizedDescription ?? "Lecture impossible"
+            tracker.event("erreur : \(message)")
             if mode == .direct || mode == .tx {
                 // Le fichier ne passe pas tel quel : flux suivant (iGPU, puis Plex)
                 if mode == .tx { txRefused = true } else { directRefused = true }
@@ -244,6 +263,7 @@ final class VideoSession {
     private func fail(_ message: String) {
         status = nil
         error = message
+        tracker.summary.error = message
     }
 
     // MARK: Suivi
@@ -260,12 +280,22 @@ final class VideoSession {
                 guard let self else { return }
                 if time.seconds.isFinite, time.seconds > 0 { self.position = time.seconds }
                 self.checkCredits()
+                if self.player.timeControlStatus == .playing {
+                    self.tracker.summary.watchedS += 1
+                    if self.tracker.summary.watchedS % 15 == 0 { self.tracker.absorb(self.player.currentItem) }
+                }
             }
         }
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self, (note.object as? AVPlayerItem) === self.player.currentItem else { return }
                 self.finished()
+            }
+        }
+        controlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.tracker.controlStatus(player.timeControlStatus, waitingReason: player.reasonForWaitingToPlay)
             }
         }
         let report = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
@@ -352,6 +382,8 @@ final class VideoSession {
         closed = true
         loadId += 1
         sendTimeline("stopped")
+        tracker.absorb(player.currentItem)
+        tracker.send(endReason: error != nil ? "error" : "closed")
         player.pause()
         player.replaceCurrentItem(with: nil)
         timers.forEach { $0.invalidate() }
@@ -359,6 +391,7 @@ final class VideoSession {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         statusObservation = nil
+        controlObservation = nil
         Task { await stopRemote() }
     }
 }

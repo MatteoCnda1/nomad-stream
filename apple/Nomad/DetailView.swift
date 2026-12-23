@@ -154,6 +154,7 @@ struct ShowView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
         List {
             if let detail {
                 Section {
@@ -190,6 +191,7 @@ struct ShowView: View {
                             ForEach(groups, id: \.self) { g in Text(g.label).tag(Optional(g.group)) }
                         }
                         .pickerStyle(.menu)
+                        .id("episodes")
                         if let range = rangeText(detail) { Text(range).font(.caption).foregroundStyle(.secondary) }
                     }
                 }
@@ -232,6 +234,14 @@ struct ShowView: View {
             } else {
                 ProgressView()
             }
+        }
+        #if DEBUG
+        // Capture « arcs » : la liste des épisodes, sous l'en-tête
+        .onChange(of: detail != nil) { _, loaded in
+            guard loaded, Demo.screen == "arcs" else { return }
+            Task { try? await Task.sleep(for: .milliseconds(300)); withAnimation { proxy.scrollTo("episodes", anchor: .top) } }
+        }
+        #endif
         }
         .navigationTitle(detail?.show.displayTitle ?? "")
         .toolbar {
