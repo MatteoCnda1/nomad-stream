@@ -376,7 +376,97 @@ struct Profile: Decodable, Identifiable, Hashable {
     let id: String
     let name: String
     let color: String?
+    /// Progression du compte Plex demandée pour ce profil…
+    var plex: Bool?
+    /// …et effectivement suivie (un seul profil à la fois).
+    var plexLinked: Bool?
+    /// Annonces de nouveautés déjà vues, sur n'importe quel appareil.
+    var seenNews: [String]?
+
+    /// Couleurs proposées, les mêmes que sur le web.
+    static let colors = ["#e5131d", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#8b5cf6", "#ec4899"]
 }
+
+/// Champs envoyés pour créer ou modifier un profil (seuls ceux renseignés partent).
+struct ProfileFields: Encodable {
+    var name: String?
+    var color: String?
+    var plex: Bool?
+    var seenNews: [String]?
+}
+
+struct ServerStatus: Decodable {
+    let status: String?
+    let serverName: String?
+    let version: String?
+}
+
+// MARK: Demandes (Seerr, côté serveur)
+
+enum RequestStatus: String, Decodable {
+    case none, pending, processing, partial, available, blocked
+
+    init(from decoder: Decoder) throws {
+        self = RequestStatus(rawValue: (try? decoder.singleValueContainer().decode(String.self)) ?? "") ?? .blocked
+    }
+
+    var label: String {
+        switch self {
+        case .none: "À demander"
+        case .pending: "En attente"
+        case .processing: "En cours"
+        case .partial: "En partie"
+        case .available: "Disponible"
+        case .blocked: "Bloqué"
+        }
+    }
+}
+
+struct RequestResult: Decodable, Identifiable, Hashable {
+    let type: String
+    let tmdbId: Int
+    let title: String
+    let year: Int?
+    let overview: String?
+    let poster: String?
+    var status: RequestStatus
+    let plexId: String?
+
+    var id: String { "\(type)-\(tmdbId)" }
+    var isShow: Bool { type == "show" }
+
+    static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.status == b.status }
+    func hash(into h: inout Hasher) { h.combine(id) }
+}
+
+struct RequestSearch: Decodable { let results: [RequestResult] }
+
+struct RequestSeason: Decodable, Identifiable {
+    let number: Int
+    let name: String
+    let episodes: Int?
+    let year: Int?
+    var status: RequestStatus
+    var id: Int { number }
+}
+
+struct RequestShow: Decodable {
+    var seasons: [RequestSeason]
+    let plexId: String?
+}
+
+struct RequestBody: Encodable {
+    let type: String
+    let tmdbId: Int
+    let seasons: [Int]?
+}
+
+struct RequestSent: Decodable {
+    let status: RequestStatus
+    let seasons: [Int]?
+}
+
+struct RequestsEnabled: Decodable { let enabled: Bool }
 
 struct ProfileList: Decodable { let profiles: [Profile] }
 

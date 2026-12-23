@@ -51,6 +51,12 @@ final class Artwork {
 
     private init() { images.countLimit = 300 }
 
+    /// « Vider le cache » de l'écran Compte.
+    func clear() {
+        images.removeAllObjects()
+        colors = [:]
+    }
+
     func cached(_ path: String?) -> PlatformImage? {
         path.flatMap { images.object(forKey: $0 as NSString) }
     }

@@ -41,6 +41,8 @@ extension View {
             switch route {
             case .show(let id): ShowView(showId: id)
             case .wishlist: WishlistView()
+            case .request: RequestView()
+            case .account: AccountView()
             }
         }
     }
@@ -50,6 +52,8 @@ extension View {
 enum AppRoute: Hashable {
     case show(String)
     case wishlist
+    case request
+    case account
 }
 
 // MARK: Ligne de titre

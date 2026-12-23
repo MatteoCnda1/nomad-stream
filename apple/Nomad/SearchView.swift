@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SearchView: View {
+    @Environment(Session.self) private var session
     @State private var query = ""
     @State private var result: SearchResult?
     @State private var error: String?
@@ -67,6 +68,21 @@ struct SearchView: View {
                 section("Albums", result.albums)
                 section("Films", result.movies)
                 section("Séries", result.shows)
+            }
+            // Comme sur le web mobile : un titre absent de Plex se demande depuis la recherche
+            if session.requestsEnabled, result != nil {
+                Section {
+                    NavigationLink { RequestView(initialQuery: query.trimmingCharacters(in: .whitespaces)) } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Pas dans la bibliothèque ?").font(.subheadline).foregroundStyle(Theme.secondaryText)
+                                Text("Demander « \(query.trimmingCharacters(in: .whitespaces)) »").font(.body.weight(.semibold))
+                            }
+                        } icon: {
+                            Image(systemName: "plus.circle.fill").foregroundStyle(Color.accentColor)
+                        }
+                    }
+                }
             }
         }
         .listStyle(.plain)

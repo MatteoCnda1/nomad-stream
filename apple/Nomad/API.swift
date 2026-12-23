@@ -78,6 +78,20 @@ final class API: @unchecked Sendable {
         return try await send(req)
     }
 
+    func patch<B: Encodable, T: Decodable>(_ path: String, json: B) async throws -> T {
+        var req = URLRequest(url: url(path))
+        req.httpMethod = "PATCH"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(json)
+        return try await send(req)
+    }
+
+    func delete(_ path: String) async throws {
+        var req = URLRequest(url: url(path))
+        req.httpMethod = "DELETE"
+        let _: Empty = try await send(req)
+    }
+
     /// Requête dont la réponse n'intéresse pas (arrêt d'une session, maintien en vie).
     @discardableResult
     func fire(_ path: String, method: String = "GET") async -> Int? {

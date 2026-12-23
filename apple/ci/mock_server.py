@@ -211,11 +211,55 @@ def silence(seconds=240):
 SILENCE = silence()
 
 
+PROFILES = [
+    {"id": PID, "name": "Démo", "color": "#e5131d", "plex": True, "plexLinked": True, "seenNews": ["demander"]},
+    {"id": "p_000000000002", "name": "Léa", "color": "#3b82f6", "seenNews": []},
+    {"id": "p_000000000003", "name": "Hugo", "color": "#22c55e", "seenNews": []},
+]
+
+# Demandes (Seerr) : titres inventés, affiches générées
+REQUESTS = [
+    ("show", 501, "Dune : la série", 2025, "available", "6001"),
+    ("movie", 502, "Dune", 2021, "none", None),
+    ("movie", 503, "Dune : deuxième partie", 2024, "processing", None),
+    ("show", 504, "Les Dunes de sable", 2019, "partial", "6002"),
+    ("movie", 505, "Dunes rouges", 1998, "pending", None),
+    ("show", 506, "La Dune bleue", 2023, "none", None),
+]
+
+
+def request_item(t, tmdb, title, year, status, plex):
+    return {"type": t, "tmdbId": tmdb, "title": title, "originalTitle": None, "year": year,
+            "overview": f"{title} : résumé inventé pour les captures d'écran.",
+            "poster": f"/api/image?path={quote(f'/request/{tmdb}', safe='')}&width=342&height=513",
+            "status": status, "plexId": plex}
+
+
 def route(method, path, query):
     if path == "/api/auth/check":
         return {"enabled": False, "authed": True}
+    if path == "/api/profiles" and method == "POST":
+        return {"id": "p_000000000009", "name": "Nouveau", "color": "#8b5cf6"}
     if path == "/api/profiles":
-        return {"profiles": [{"id": PID, "name": "Démo", "color": "#e5131d"}]}
+        return {"profiles": PROFILES}
+    if method == "PATCH" and path.startswith("/api/profiles/"):
+        pid = path.rsplit("/", 1)[1]
+        return next((p for p in PROFILES if p["id"] == pid), None)
+    if path == "/api/status":
+        return {"status": "online", "serverName": "Nomad Démo", "plexUrl": "http://plex:32400", "version": "1.41.3"}
+    if path == "/api/request/status":
+        return {"enabled": True}
+    if path == "/api/request/search":
+        return {"page": 1, "totalPages": 1, "results": [request_item(*r) for r in REQUESTS]}
+    if path.startswith("/api/request/show/"):
+        tmdb = int(path.rsplit("/", 1)[1])
+        r = next(x for x in REQUESTS if x[1] == tmdb)
+        states = ["available", "available", "processing", "none", "none"] if r[4] == "partial" else ["none"] * 3
+        seasons = [{"number": i + 1, "name": f"Saison {i + 1}", "episodes": 8 + i, "year": r[3] + i, "status": st}
+                   for i, st in enumerate(states)]
+        return {**request_item(*r), "seasons": seasons}
+    if path == "/api/request" and method == "POST":
+        return {"status": "processing"}
     if path == f"/api/profiles/{PID}/data":
         # pl_liked : titres likés des premiers builds Apple, que l'appli verse dans « Ma liste »
         return {"playlists": playlists(), "wishlist": wishlist(), "repaired": 0}
@@ -316,7 +360,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_any(self, method):
         url = urlparse(self.path)
         query = parse_qs(url.query)
-        if method in ("POST", "PUT"):
+        if method in ("POST", "PUT", "PATCH"):
             self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if url.path == "/api/image":
             p = query.get("path", [""])[0]
@@ -338,6 +382,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PUT(self):
         self.handle_any("PUT")
+
+    def do_PATCH(self):
+        self.handle_any("PATCH")
 
     def do_DELETE(self):
         self.send(204, b"", "application/json")

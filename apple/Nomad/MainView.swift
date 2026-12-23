@@ -3,7 +3,7 @@ import SwiftUI
 /// Onglets de l'appli. Sur iPhone (4 onglets + Recherche, sinon iOS range le reste dans « Autre »),
 /// films, séries et animés sont réunis dans « Vidéos », comme le dock mobile de l'appli web ;
 /// sur iPad et Mac, chacun a son onglet, comme la barre latérale du web.
-enum MainTab: Hashable { case home, videos, movies, shows, anime, music, wishlist, search }
+enum MainTab: Hashable { case home, videos, movies, shows, anime, music, wishlist, request, search }
 
 struct MainView: View {
     @Environment(Session.self) private var session
@@ -16,6 +16,9 @@ struct MainView: View {
     @State private var videosPath = NavigationPath()
     @State private var musicPath = NavigationPath()
     @State private var router = MusicRouter.shared
+    @Environment(PlayerPresenter.self) private var presenter
+    /// Annonce de la page « Demander », ouverte un peu après l'arrivée (comme sur le web).
+    @State private var showNews = false
 
     private var compact: Bool {
         #if os(iOS)
@@ -36,7 +39,10 @@ struct MainView: View {
             }
             // iPad redimensionné : l'onglet choisi existe dans les deux dispositions
             .onChange(of: compact) { _, compact in
-                if compact, [.movies, .shows, .anime].contains(tab) {
+                if compact, tab == .request {
+                    tab = .home
+                    homePath.append(AppRoute.request)
+                } else if compact, [.movies, .shows, .anime].contains(tab) {
                     videoKind = tab == .movies ? .movies : tab == .shows ? .shows : .anime
                     tab = .videos
                 } else if !compact, tab == .videos {
@@ -44,8 +50,20 @@ struct MainView: View {
                 }
             }
             .task(id: session.profile?.id) { await MusicLibrary.shared.refresh() }
+            .task(id: session.showsRequestNews) {
+                guard session.showsRequestNews else { showNews = false; return }
+                #if DEBUG
+                if Demo.screen != nil { return }
+                #endif
+                try? await Task.sleep(for: .seconds(1.2))
+                // Pas pendant une vidéo
+                if session.showsRequestNews, presenter.request == nil { showNews = true }
+            }
+            .sheet(isPresented: $showNews) {
+                RequestNewsSheet { openRequests() }
+            }
             #if DEBUG
-            .task { await Demo.run(tab: $tab, videoKind: $videoKind, homePath: $homePath, videosPath: $videosPath, musicPath: $musicPath) }
+            .task { await Demo.run(tab: $tab, videoKind: $videoKind, homePath: $homePath, videosPath: $videosPath, musicPath: $musicPath, showNews: $showNews, session: session) }
             #endif
     }
 
@@ -63,6 +81,9 @@ struct MainView: View {
                 }
                 Tab("Musique", systemImage: "music.note", value: MainTab.music) { music }
                 Tab("Ma liste", systemImage: "heart", value: MainTab.wishlist) { wishlist }
+                if !compact, session.requestsEnabled {
+                    Tab("Demander", systemImage: "plus.circle", value: MainTab.request) { requests }
+                }
                 Tab("Recherche", systemImage: "magnifyingglass", value: MainTab.search, role: .search) { search }
             }
         } else {
@@ -77,6 +98,9 @@ struct MainView: View {
                 }
                 music.tabItem { Label("Musique", systemImage: "music.note") }.tag(MainTab.music)
                 wishlist.tabItem { Label("Ma liste", systemImage: "heart") }.tag(MainTab.wishlist)
+                if !compact, session.requestsEnabled {
+                    requests.tabItem { Label("Demander", systemImage: "plus.circle") }.tag(MainTab.request)
+                }
                 search.tabItem { Label("Recherche", systemImage: "magnifyingglass") }.tag(MainTab.search)
             }
         }
@@ -109,6 +133,20 @@ struct MainView: View {
     private var search: some View {
         NavigationStack { SearchView().musicDestinations() }.withMiniPlayer()
     }
+
+    private var requests: some View {
+        NavigationStack { RequestView().musicDestinations() }.withMiniPlayer()
+    }
+
+    /// « Essayer » de l'annonce : onglet Demander (iPad, Mac), sinon la page ouverte depuis l'accueil.
+    private func openRequests() {
+        if compact {
+            tab = .home
+            homePath.append(AppRoute.request)
+        } else {
+            tab = .request
+        }
+    }
 }
 
 /// Destination commune : série, artiste et album ouvrent leur fiche, le reste la fiche du titre.
@@ -130,21 +168,6 @@ struct ItemLink<Label: View>: View {
     }
 }
 
-struct ProfileMenu: View {
-    @Environment(Session.self) private var session
-
-    var body: some View {
-        Menu {
-            Button("Changer de profil", systemImage: "person.2") { session.switchProfile() }
-            Button("Se déconnecter", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                Task { await session.logout() }
-            }
-        } label: {
-            Label(session.profile?.name ?? "Profil", systemImage: "person.crop.circle")
-        }
-    }
-}
-
 #if DEBUG
 /// Écrans des captures d'écran de la CI (`-demoScreen album`, avec le faux serveur `apple/ci/mock_server.py`).
 @MainActor
@@ -152,7 +175,8 @@ enum Demo {
     static var screen: String? { UserDefaults.standard.string(forKey: "demoScreen") }
 
     static func run(tab: Binding<MainTab>, videoKind: Binding<LibraryView.Kind>, homePath: Binding<NavigationPath>,
-                    videosPath: Binding<NavigationPath>, musicPath: Binding<NavigationPath>) async {
+                    videosPath: Binding<NavigationPath>, musicPath: Binding<NavigationPath>,
+                    showNews: Binding<Bool>, session: Session) async {
         guard let screen else { return }
         let library = MusicLibrary.shared
         let player = MusicPlayer.shared
@@ -190,6 +214,17 @@ enum Demo {
             try? await Task.sleep(for: .milliseconds(300))
             videosPath.wrappedValue.append(AppRoute.show("6101"))
         case "wishlist": tab.wrappedValue = .wishlist
+        case "account":
+            tab.wrappedValue = .home
+            homePath.wrappedValue.append(AppRoute.account)
+        case "request", "requestshow":
+            tab.wrappedValue = .home
+            homePath.wrappedValue.append(AppRoute.request)
+        case "news":
+            tab.wrappedValue = .home
+            showNews.wrappedValue = true
+        case "profiles", "profileedit":
+            session.switchProfile()
         case "nowplaying", "queue":
             tab.wrappedValue = .music
             player.showsFullPlayer = true

@@ -75,18 +75,18 @@ final class MusicPlayer {
     private var sleepTask: Task<Void, Never>?
     /// Titres illisibles d'affilée (réseau coupé…).
     private var failures = 0
-    private var failedItem: AVPlayerItem?
-    private var controlObservation: NSKeyValueObservation?
-    private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var failedItem: AVPlayerItem?
+    @ObservationIgnored private var controlObservation: NSKeyValueObservation?
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
     /// Saut en cours : le temps du lecteur n'est pas encore le bon.
-    private var seeking = false
-    private var seekId = 0
+    @ObservationIgnored private var seeking = false
+    @ObservationIgnored private var seekId = 0
     /// Surveillance d'un flux figé, comme l'appli web : position et date de la dernière avancée.
-    private var stall = (time: -1.0, since: Date(), retries: 0, retryAt: 0.0)
-    private var watchdog: Task<Void, Never>?
+    @ObservationIgnored private var stall = (time: -1.0, since: Date(), retries: 0, retryAt: 0.0)
+    @ObservationIgnored private var watchdog: Task<Void, Never>?
     /// Pause imposée par iOS (appel, Siri…) : reprise à la fin de l'interruption si iOS le propose.
-    private var resumeAfterInterruption = false
-    private var externalPauseAt = Date.distantPast
+    @ObservationIgnored private var resumeAfterInterruption = false
+    @ObservationIgnored private var externalPauseAt = Date.distantPast
 
     private init() {
         player.automaticallyWaitsToMinimizeStalling = true
