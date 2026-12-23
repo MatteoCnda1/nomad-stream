@@ -34,7 +34,11 @@ struct MiniPlayer: View {
                     }
                 }
                 Button { player.toggle() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title2).frame(width: 38, height: 40)
+                    if player.isBuffering {
+                        ProgressView().tint(.white).frame(width: 38, height: 40)
+                    } else {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title2).frame(width: 38, height: 40)
+                    }
                 }
             }
             .buttonStyle(.plain)
@@ -206,6 +210,8 @@ struct FullPlayerView: View {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 30, weight: .bold))
                     .foregroundStyle(.black)
+                    .opacity(player.isBuffering ? 0 : 1)
+                    .overlay { if player.isBuffering { ProgressView().controlSize(.large).tint(.black) } }
                     .frame(width: 72, height: 72)
                     .background(.white, in: Circle())
                     .contentTransition(.symbolEffect(.replace))
