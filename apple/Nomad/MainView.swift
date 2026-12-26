@@ -19,6 +19,8 @@ struct MainView: View {
     @Environment(PlayerPresenter.self) private var presenter
     /// Annonce de la page « Demander », ouverte un peu après l'arrivée (comme sur le web).
     @State private var showNews = false
+    /// Recherche et onglet de « Demander » ouverts par un lien (`nomad://demander?type=musique`).
+    @State private var requestSeed = RequestSeed()
 
     private var compact: Bool {
         #if os(iOS)
@@ -41,7 +43,7 @@ struct MainView: View {
             .onChange(of: compact) { _, compact in
                 if compact, tab == .request {
                     tab = .home
-                    homePath.append(AppRoute.request)
+                    homePath.append(AppRoute.request())
                 } else if compact, [.movies, .shows, .anime].contains(tab) {
                     videoKind = tab == .movies ? .movies : tab == .shows ? .shows : .anime
                     tab = .videos
@@ -137,7 +139,12 @@ struct MainView: View {
     }
 
     private var requests: some View {
-        NavigationStack { RequestView().musicDestinations() }.withMiniPlayer()
+        NavigationStack {
+            RequestView(initialQuery: requestSeed.query, initialKind: requestSeed.music ? .music : nil)
+                .id(requestSeed)
+                .musicDestinations()
+        }
+        .withMiniPlayer()
     }
 
     /// Lien ouvert de l'extérieur : l'onglet de la rubrique, puis la fiche demandée.
@@ -160,8 +167,13 @@ struct MainView: View {
         case .playlist(let id): tab = .music; musicPath = NavigationPath(); musicPath.append(MusicRoute.playlist(id))
         case .music: tab = .music
         case .search: tab = .search
-        case .request:
-            if !compact, session.requestsEnabled { tab = .request } else { push(AppRoute.request) }
+        case .request(let query, let music):
+            if !compact, session.requestsEnabled {
+                requestSeed = RequestSeed(query: query, music: music)
+                tab = .request
+            } else {
+                push(AppRoute.request(query: query, music: music))
+            }
         case .wishlist: tab = .wishlist
         case .account: push(AppRoute.account)
         case .downloads: push(AppRoute.downloads)
@@ -172,7 +184,7 @@ struct MainView: View {
     private func openRequests() {
         if compact {
             tab = .home
-            homePath.append(AppRoute.request)
+            homePath.append(AppRoute.request())
         } else {
             tab = .request
         }
@@ -262,7 +274,10 @@ enum Demo {
             homePath.wrappedValue.append(AppRoute.account)
         case "request", "requestshow":
             tab.wrappedValue = .home
-            homePath.wrappedValue.append(AppRoute.request)
+            homePath.wrappedValue.append(AppRoute.request())
+        case "musicrequest", "musicrequestprogress", "musicrequestfailed":
+            tab.wrappedValue = .home
+            homePath.wrappedValue.append(AppRoute.request(music: true))
         case "news":
             tab.wrappedValue = .home
             showNews.wrappedValue = true
@@ -286,3 +301,10 @@ enum Demo {
     }
 }
 #endif
+
+/// Page « Demander » ouverte par un lien : recherche et onglet de départ.
+struct RequestSeed: Hashable {
+    var query = ""
+    var music = false
+    var opened = Date()
+}

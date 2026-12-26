@@ -233,6 +233,28 @@ REQUESTS = [
 ]
 
 
+# Demandes de musique (service du LXC 103) : noms inventés, pochettes générées.
+# (kind, id, titre, artiste, année, album, état, album Nomad, artiste Nomad, avancement, erreur)
+MUSIC_REQUESTS = [
+    ("artist", "UC" + "a" * 22, "Les Néons", "Les Néons", None, None, "partial", None, "3001", (17, 20),
+     "3 titre(s) introuvable(s) pour l'instant, réessayez plus tard"),
+    ("album", "MPREb_lumieres01", "Lumières", "Les Néons", 2013, None, "available", "2001", None, None, None),
+    ("album", "MPREb_nuitblanche", "Nuit blanche", "Les Néons", 2016, None, "processing", None, None, (5, 14), None),
+    ("single", "MPREb_neonbleu01", "Néon bleu", "Les Néons", 1996, None, "failed", None, None, None,
+     "YouTube refuse les téléchargements pour l'instant, réessayez plus tard"),
+    ("ep", "MPREb_neonsvol2", "Néons, vol. 2", "Les Néons", 2019, None, "pending", None, None, None, None),
+    ("song", "dQw4w9WgXcQ", "Dernier métro (live)", "Les Néons", None, "Live à l'Olympia", "none", None, None, None, None),
+]
+
+
+def music_request_item(kind, mid, title, artist, year, album, status, plex_album, plex_artist, progress, error):
+    return {"type": "music", "kind": kind, "id": mid, "title": title, "artist": artist, "year": year, "album": album,
+            "cover": f"/api/image?path={quote(f'/music-request/{mid}', safe='')}&width=300&height=300",
+            "status": status, "plexAlbumId": plex_album, "plexArtistId": plex_artist,
+            "progress": {"done": progress[0], "total": progress[1]} if progress else None,
+            "error": error, "note": None}
+
+
 def request_item(t, tmdb, title, year, status, plex):
     return {"type": t, "tmdbId": tmdb, "title": title, "originalTitle": None, "year": year,
             "overview": f"{title} : résumé inventé pour les captures d'écran.",
@@ -264,7 +286,11 @@ def route(method, path, query):
     if path == "/api/status":
         return {"status": "online", "serverName": "Nomad Démo", "plexUrl": "http://plex:32400", "version": "1.41.3"}
     if path == "/api/request/status":
-        return {"enabled": True}
+        return {"enabled": True, "music": True}
+    if path == "/api/request/music/search":
+        return {"results": [music_request_item(*r) for r in MUSIC_REQUESTS]}
+    if path == "/api/request/music" and method == "POST":
+        return {"type": "music", "status": "pending", "progress": None, "error": None, "note": None}
     if path == "/api/request/search":
         return {"page": 1, "totalPages": 1, "results": [request_item(*r) for r in REQUESTS]}
     if path.startswith("/api/request/show/"):
