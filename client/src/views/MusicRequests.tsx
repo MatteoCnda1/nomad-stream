@@ -1,8 +1,9 @@
-// Page « Demander », onglet Musique : albums, singles, EP et titres absents de la bibliothèque.
+// Page « Demander », onglet Musique : artistes (leurs 20 titres les plus écoutés qui manquent),
+// albums, singles, EP et titres absents de la bibliothèque. Tout profil peut demander, sans validation.
 // La demande part au service du LXC 103 (YouTube Music, MP3 320k), qui télécharge une demande à
 // la fois puis fait analyser le dossier par Plex : le titre arrive dans la musique de Nomad.
 import React, { useEffect, useRef, useState } from "react";
-import { Disc3, Loader2, Music2, Plus, RotateCw, X } from "lucide-react";
+import { Disc3, Loader2, Mic2, Music2, Plus, RotateCw, X } from "lucide-react";
 import { MusicKind, MusicRequestResult, RequestStatus } from "../types";
 import { clearApiCache, searchMusicRequests, sendMusicRequest } from "../api";
 import { usePlaylist } from "../context/PlaylistContext";
@@ -11,8 +12,10 @@ import { PlayGlyph, Sk } from "../components/ui";
 import { TILE_GRID } from "../components/LibraryHeader";
 import { StatusBadge } from "./RequestView";
 
-const KIND_LABEL: Record<MusicKind, string> = { album: "Album", single: "Single", ep: "EP", song: "Titre" };
+const KIND_LABEL: Record<MusicKind, string> = { artist: "Artiste", album: "Album", single: "Single", ep: "EP", song: "Titre" };
+const ARTIST_TOP = 20;
 const REQUEST_LABEL: Record<MusicKind, string> = {
+  artist: `Demander ses ${ARTIST_TOP} titres`,
   album: "Demander l'album",
   single: "Demander le single",
   ep: "Demander l'EP",
@@ -21,22 +24,35 @@ const REQUEST_LABEL: Record<MusicKind, string> = {
 const ACTIVE: RequestStatus[] = ["pending", "processing"];
 const REFRESH_MS = 15000; // état des téléchargements en cours relu
 
-const sub = (r: MusicRequestResult) =>
-  [KIND_LABEL[r.kind], r.artist, r.kind === "song" ? r.album : r.year].filter(Boolean).join(" · ");
+const details = (r: MusicRequestResult) =>
+  r.kind === "artist"
+    ? [KIND_LABEL.artist, r.plexArtistId && "dans la bibliothèque"].filter(Boolean).join(" · ")
+    : [KIND_LABEL[r.kind], r.kind === "song" ? r.album : r.year].filter(Boolean).join(" · ");
+const sub = (r: MusicRequestResult) => (r.kind === "artist" ? details(r) : [KIND_LABEL[r.kind], r.artist, r.kind === "song" ? r.album : r.year].filter(Boolean).join(" · "));
 
+// En cours, ou terminée en partie : « 17 / 20 titres »
 const progressText = (r: MusicRequestResult) =>
-  r.status === "processing" && r.progress?.total ? `${r.progress.done} / ${r.progress.total} titres` : null;
+  (r.status === "processing" || r.status === "partial") && r.progress?.total ? `${r.progress.done} / ${r.progress.total} titres` : null;
+
+const Placeholder: React.FC<{ kind: MusicKind }> = ({ kind }) => {
+  const Icon = kind === "artist" ? Mic2 : kind === "song" ? Music2 : Disc3;
+  return (
+    <div className="w-full h-full grid place-items-center text-faint">
+      <Icon className="w-10 h-10" strokeWidth={1.4} />
+    </div>
+  );
+};
 
 const MusicCard: React.FC<{ result: MusicRequestResult; onOpen: () => void }> = ({ result, onOpen }) => (
   <button type="button" onClick={onOpen} className="tile block w-full text-left p-2.5 rounded-2xl">
-    <div className="relative aspect-square rounded-xl bg-card overflow-hidden shadow-[0_10px_24px_-12px_rgba(0,0,0,.5)]">
-      {result.cover ? (
-        <img src={result.cover} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
-      ) : (
-        <div className="w-full h-full grid place-items-center text-faint">
-          {result.kind === "song" ? <Music2 className="w-10 h-10" strokeWidth={1.4} /> : <Disc3 className="w-10 h-10" strokeWidth={1.4} />}
-        </div>
-      )}
+    <div className="relative aspect-square">
+      <div className={`w-full h-full bg-card overflow-hidden shadow-[0_10px_24px_-12px_rgba(0,0,0,.5)] ${result.kind === "artist" ? "rounded-full" : "rounded-xl"}`}>
+        {result.cover ? (
+          <img src={result.cover} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
+        ) : (
+          <Placeholder kind={result.kind} />
+        )}
+      </div>
       <StatusBadge status={result.status} className="absolute top-2 left-2" />
     </div>
     <div className="mt-3 text-[15px] font-semibold truncate">{result.title || "Sans titre"}</div>
@@ -48,12 +64,14 @@ const MusicSheet: React.FC<{
   result: MusicRequestResult;
   onClose: () => void;
   onRequested: (r: MusicRequestResult) => void;
-  onOpenAlbum: () => void;
-}> = ({ result, onClose, onRequested, onOpenAlbum }) => {
+  onOpenInNomad: () => void;
+}> = ({ result, onClose, onRequested, onOpenInNomad }) => {
   const { showToast } = usePlaylist();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const canRequest = result.status === "none" || result.status === "failed";
+  // À demander, en échec, ou terminée en partie (seuls les titres manquants repartent)
+  const canRequest = result.status === "none" || result.status === "failed" || result.status === "partial";
+  const inNomad = result.plexAlbumId || result.plexArtistId;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -68,7 +86,7 @@ const MusicSheet: React.FC<{
       const res = await sendMusicRequest(result.kind, result.id);
       clearApiCache("/api/request");
       showToast(`Demande envoyée : ${result.title}`);
-      onRequested({ ...result, status: res.status, progress: res.progress, error: null });
+      onRequested({ ...result, status: res.status, progress: res.progress, error: null, note: null });
     } catch (e) {
       setError(e instanceof Error ? e.message : "La demande a échoué");
     } finally {
@@ -86,15 +104,13 @@ const MusicSheet: React.FC<{
         className="w-full sm:max-w-[460px] bg-surface rounded-t-[26px] sm:rounded-[26px] p-5 pb-[max(20px,env(safe-area-inset-bottom))] shadow-[0_30px_60px_-20px_rgba(0,0,0,.6)]"
       >
         <div className="flex gap-4">
-          <div className="w-[112px] h-[112px] flex-shrink-0 rounded-xl bg-card overflow-hidden">
-            {result.cover && <img src={result.cover} alt="" className="w-full h-full object-cover" />}
+          <div className={`w-[112px] h-[112px] flex-shrink-0 bg-card overflow-hidden ${result.kind === "artist" ? "rounded-full" : "rounded-xl"}`}>
+            {result.cover ? <img src={result.cover} alt="" className="w-full h-full object-cover" /> : <Placeholder kind={result.kind} />}
           </div>
           <div className="flex-1 min-w-0">
             <h2 id="music-request-title" className="text-xl font-bold tracking-[-0.02em] leading-tight line-clamp-2">{result.title}</h2>
-            <div className="mt-1 text-sm text-muted">{result.artist}</div>
-            <div className="mt-0.5 text-[13px] text-faint">
-              {[KIND_LABEL[result.kind], result.kind === "song" ? result.album : result.year].filter(Boolean).join(" · ")}
-            </div>
+            {result.kind !== "artist" && <div className="mt-1 text-sm text-muted">{result.artist}</div>}
+            <div className="mt-0.5 text-[13px] text-faint">{details(result)}</div>
             <StatusBadge status={result.status} className="mt-2.5" />
           </div>
           <button type="button" onClick={onClose} aria-label="Fermer" className="press self-start w-9 h-9 rounded-full bg-surface2 grid place-items-center flex-shrink-0">
@@ -103,12 +119,17 @@ const MusicSheet: React.FC<{
         </div>
 
         <div className="mt-5 flex flex-col gap-2.5">
-          {progressText(result) && <p className="text-center text-sm text-muted">Téléchargement : {progressText(result)}</p>}
+          {progressText(result) && (
+            <p className="text-center text-sm text-muted">
+              {result.status === "partial" ? `Téléchargés : ${progressText(result)}` : `Téléchargement : ${progressText(result)}`}
+            </p>
+          )}
+          {result.note && <p className="text-center text-sm text-muted">{result.note}</p>}
           {result.status === "pending" && <p className="text-center text-sm text-muted">En file d'attente : les demandes partent une par une.</p>}
           {result.error && <p role="alert" className="text-sm text-accent-text">{result.error}</p>}
           {error && <p role="alert" className="text-sm text-accent-text">{error}</p>}
-          {result.plexAlbumId && (
-            <button type="button" onClick={onOpenAlbum} className="press h-12 rounded-full bg-card font-semibold inline-flex items-center justify-center gap-2">
+          {inNomad && (
+            <button type="button" onClick={onOpenInNomad} className="press h-12 rounded-full bg-card font-semibold inline-flex items-center justify-center gap-2">
               <PlayGlyph className="w-3.5 h-3.5" /> Ouvrir dans Nomad
             </button>
           )}
@@ -127,12 +148,16 @@ const MusicSheet: React.FC<{
                 ) : (
                   <Plus className="w-4 h-4" strokeWidth={2.4} />
                 )}
-                {result.status === "failed" ? "Réessayer" : REQUEST_LABEL[result.kind]}
+                {result.status === "partial" ? "Reprendre les titres manquants" : result.status === "failed" ? "Réessayer" : REQUEST_LABEL[result.kind]}
               </button>
-              <p className="text-center text-[13px] text-faint">MP3 320 kb/s depuis YouTube Music. Arrive dans la Musique de Nomad une fois téléchargé.</p>
+              <p className="text-center text-[13px] text-faint">
+                {result.kind === "artist"
+                  ? `Ses ${ARTIST_TOP} titres les plus écoutés qui manquent à la bibliothèque, en MP3 320 kb/s depuis YouTube Music.`
+                  : "MP3 320 kb/s depuis YouTube Music. Arrive dans la Musique de Nomad une fois téléchargé."}
+              </p>
             </>
           )}
-          {result.status === "available" && !result.plexAlbumId && (
+          {result.status === "available" && !inNomad && !result.note && (
             <p className="text-center text-sm text-muted py-2">Téléchargé : il apparaît dans la Musique de Nomad d'ici quelques minutes.</p>
           )}
         </div>
@@ -141,7 +166,11 @@ const MusicSheet: React.FC<{
   );
 };
 
-export const MusicRequests: React.FC<{ query: string; onOpenAlbum: (albumId: string) => void }> = ({ query, onOpenAlbum }) => {
+export const MusicRequests: React.FC<{
+  query: string;
+  onOpenAlbum: (albumId: string) => void;
+  onOpenArtist: (artistId: string) => void;
+}> = ({ query, onOpenAlbum, onOpenArtist }) => {
   const [results, setResults] = useState<MusicRequestResult[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -197,14 +226,15 @@ export const MusicRequests: React.FC<{ query: string; onOpenAlbum: (albumId: str
     setSelected((cur) => (cur && same(cur) ? r : cur));
   };
 
-  const openAlbum = (albumId: string) => {
+  const openInNomad = (r: MusicRequestResult) => {
     // La fiche s'ouvre une fois la couche refermée (voir RequestView)
     let done = false;
     const go = () => {
       if (done) return;
       done = true;
       window.removeEventListener("popstate", go);
-      onOpenAlbum(albumId);
+      if (r.plexArtistId) onOpenArtist(r.plexArtistId);
+      else if (r.plexAlbumId) onOpenAlbum(r.plexAlbumId);
     };
     window.addEventListener("popstate", go);
     setTimeout(go, 400);
@@ -219,7 +249,7 @@ export const MusicRequests: React.FC<{ query: string; onOpenAlbum: (albumId: str
         </div>
         <h2 className="mt-[22px] text-2xl font-bold tracking-[-0.02em]">Quelle musique ajouter ?</h2>
         <p className="mt-2 max-w-[420px] text-[15px] leading-relaxed text-muted">
-          Cherchez un artiste, un album ou un titre : albums, singles et morceaux à l'unité. Ce qui est déjà dans la bibliothèque est marqué « Disponible ».
+          Cherchez un artiste, un album ou un titre. Pour un artiste, ses {ARTIST_TOP} titres les plus écoutés qui manquent arrivent d'un coup. Ce qui est déjà dans la bibliothèque est marqué « Disponible ».
         </p>
       </div>
     );
@@ -253,7 +283,7 @@ export const MusicRequests: React.FC<{ query: string; onOpenAlbum: (albumId: str
           result={selected}
           onClose={() => setSelected(null)}
           onRequested={update}
-          onOpenAlbum={() => selected.plexAlbumId && openAlbum(selected.plexAlbumId)}
+          onOpenInNomad={() => openInNomad(selected)}
         />
       )}
     </>

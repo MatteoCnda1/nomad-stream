@@ -10,9 +10,9 @@ import { MusicRequestError, formatMusicResult, isCoverUrl } from "../music-reque
 const MAX_QUERY = 100;
 const MAX_PAGE = 20;
 const isTmdbId = (v) => /^\d{1,9}$/.test(String(v)) && Number(v) > 0;
-const MUSIC_KINDS = new Set(["album", "single", "ep", "song"]);
-const isMusicId = (kind, id) =>
-  typeof id === "string" && (kind === "song" ? /^[A-Za-z0-9_-]{11}$/ : /^MPREb_[A-Za-z0-9_-]{5,40}$/).test(id);
+const MUSIC_KINDS = new Set(["artist", "album", "single", "ep", "song"]);
+const MUSIC_ID = { song: /^[A-Za-z0-9_-]{11}$/, artist: /^UC[A-Za-z0-9_-]{22}$/ };
+const isMusicId = (kind, id) => typeof id === "string" && (MUSIC_ID[kind] || /^MPREb_[A-Za-z0-9_-]{5,40}$/).test(id);
 const DISABLED = { enabled: false, search: async () => [] };
 
 export function requestRoutes({ seerr, music = DISABLED, librarySearch = null, cache, imageBase = "https://image.tmdb.org" }) {
@@ -103,10 +103,11 @@ export function requestRoutes({ seerr, music = DISABLED, librarySearch = null, c
     res.json(result);
   }));
 
-  // { kind: "album" | "single" | "ep" | "song", id } : téléchargé dans l'ordre d'arrivée
+  // { kind: "artist" | "album" | "single" | "ep" | "song", id } : téléchargé dans l'ordre d'arrivée,
+  // sans validation (tout profil peut demander)
   router.post("/api/request/music", musicHandle(async (req, res) => {
     const { kind, id } = req.body || {};
-    if (!MUSIC_KINDS.has(kind)) return res.status(400).json({ error: "kind invalide (album, single, ep ou song)" });
+    if (!MUSIC_KINDS.has(kind)) return res.status(400).json({ error: "kind invalide (artist, album, single, ep ou song)" });
     if (!isMusicId(kind, id)) return res.status(400).json({ error: "id invalide" });
     const job = await music.request(kind, id);
     cache.deletePrefix("music_");

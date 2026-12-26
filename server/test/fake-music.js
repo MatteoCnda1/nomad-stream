@@ -5,7 +5,13 @@ import http from "node:http";
 export const MUSIC_TOKEN = "jeton-musique-de-test-0123456789";
 const cover = (n) => `https://lh3.googleusercontent.com/cover${n}=w544-h544-l90-rj`;
 
+export const DAFT_ID = "UCdaftpunk0000000000000a";
+export const JUSTICE_ID = "UCjustice00000000000000a";
 const RESULTS = [
+  // Artiste déjà dans le faux Plex (100) ; ses titres manquants se demandent quand même
+  { kind: "artist", id: DAFT_ID, title: "Daft Punk", artist: "Daft Punk", year: null, album: null, cover: cover(9) },
+  // Demande terminée en partie (17 / 20)
+  { kind: "artist", id: JUSTICE_ID, title: "Justice", artist: "Justice", year: null, album: null, cover: cover(8) },
   // Déjà dans le faux Plex (album 110 de Daft Punk) : disponible
   { kind: "album", id: "MPREb_RAM0000000001", title: "Random Access Memories", artist: "Daft Punk", year: 2013, album: null, cover: cover(1) },
   { kind: "album", id: "MPREb_HOMEWORK00001", title: "Homework", artist: "Daft Punk", year: 1997, album: null, cover: cover(2) },
@@ -18,10 +24,11 @@ const RESULTS = [
 export async function startFakeMusic() {
   const posted = [];
   const jobs = new Map([
+    ["artist:UCjustice00000000000000a", { kind: "artist", id: "UCjustice00000000000000a", title: "Justice", artist: "Justice", status: "done", tracksDone: 17, tracksTotal: 20, error: "3 titre(s) introuvable(s) pour l'instant, réessayez plus tard", note: null }],
     ["album:MPREb_HOMEWORK00001", { kind: "album", id: "MPREb_HOMEWORK00001", title: "Homework", artist: "Daft Punk", status: "downloading", tracksDone: 3, tracksTotal: 16, error: null }],
     ["album:MPREb_ONEMORETIME01", { kind: "single", id: "MPREb_ONEMORETIME01", title: "One More Time", artist: "Daft Punk", status: "failed", tracksDone: 0, tracksTotal: 1, error: "YouTube refuse les téléchargements pour l'instant, réessayez plus tard" }],
   ]);
-  const keyOf = (kind, id) => `${kind === "song" ? "song" : "album"}:${id}`;
+  const keyOf = (kind, id) => `${kind === "song" || kind === "artist" ? kind : "album"}:${id}`;
   const server = http.createServer(async (req, res) => {
     const send = (status, data) => {
       res.writeHead(status, { "Content-Type": "application/json" });
@@ -41,7 +48,8 @@ export async function startFakeMusic() {
       posted.push(body);
       const key = keyOf(body.kind, body.id);
       const existing = jobs.get(key);
-      if (existing && existing.status !== "failed") return send(200, existing);
+      const partial = existing?.status === "done" && existing.tracksDone < existing.tracksTotal;
+      if (existing && existing.status !== "failed" && !partial) return send(200, existing);
       const job = { kind: body.kind, id: body.id, title: null, artist: null, status: "queued", tracksDone: 0, tracksTotal: null, error: null };
       jobs.set(key, job);
       return send(201, job);

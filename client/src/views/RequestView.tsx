@@ -22,6 +22,7 @@ interface RequestViewProps {
   onOpenMovie: (plexId: string) => void;
   onOpenShow: (plexId: string) => void;
   onOpenAlbum: (plexId: string) => void;
+  onOpenArtist: (plexId: string) => void;
 }
 
 const STATUS: Record<RequestStatus, { label: string; className: string }> = {
@@ -257,7 +258,7 @@ const RequestSheet: React.FC<{
   );
 };
 
-export const RequestView: React.FC<RequestViewProps> = ({ query, setQuery, kind: wantedKind, setKind, onClose, onOpenMovie, onOpenShow, onOpenAlbum }) => {
+export const RequestView: React.FC<RequestViewProps> = ({ query, setQuery, kind: wantedKind, setKind, onClose, onOpenMovie, onOpenShow, onOpenAlbum, onOpenArtist }) => {
   // Sortes de demandes que ce serveur accepte : un seul onglet s'il n'y en a qu'une
   const [features, setFeatures] = useState<{ enabled: boolean; music: boolean } | null>(null);
   useEffect(() => {
@@ -379,7 +380,7 @@ export const RequestView: React.FC<RequestViewProps> = ({ query, setQuery, kind:
         )}
       </div>
 
-      {isMusic && <MusicRequests query={query} onOpenAlbum={onOpenAlbum} />}
+      {isMusic && <MusicRequests query={query} onOpenAlbum={onOpenAlbum} onOpenArtist={onOpenArtist} />}
 
       {!isMusic && !q && (
         <div className="py-12 lg:py-20 text-center flex flex-col items-center">

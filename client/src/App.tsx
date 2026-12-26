@@ -343,6 +343,7 @@ const Shell: React.FC = () => {
                 onOpenMovie={handleOpenMovie}
                 onOpenShow={(id) => handleOpenShow(id)}
                 onOpenAlbum={handleOpenAlbum}
+                onOpenArtist={(artistId) => navigate({ tab: "music", artistId })}
               />
             )}
           </div>

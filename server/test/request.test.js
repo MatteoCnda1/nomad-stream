@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { formatResult, formatShow, mediaStatus } from "../seerr.js";
 import { launch } from "./helpers.js";
 import { startFakeSeerr, API_KEY, POSTER } from "./fake-seerr.js";
-import { startFakeMusic, MUSIC_TOKEN } from "./fake-music.js";
+import { startFakeMusic, MUSIC_TOKEN, DAFT_ID, JUSTICE_ID } from "./fake-music.js";
 import { startFakePlex } from "./fake-plex.js";
 import { formatMusicResult, isCoverUrl } from "../music-requests.js";
 
@@ -245,6 +245,8 @@ describe("musique : albums, singles et titres", () => {
     assert.deepEqual(
       body.results.map((r) => [r.kind, r.title, r.status, r.plexAlbumId]),
       [
+        ["artist", "Daft Punk", "none", null],
+        ["artist", "Justice", "partial", null],
         ["album", "Random Access Memories", "available", "110"],
         ["album", "Homework", "processing", null],
         ["single", "One More Time", "failed", null],
@@ -252,10 +254,14 @@ describe("musique : albums, singles et titres", () => {
         ["song", "Around the World", "none", null],
       ],
     );
-    assert.deepEqual(body.results[1].progress, { done: 3, total: 16 });
-    assert.match(body.results[2].error, /YouTube refuse/);
-    assert.equal(body.results[0].cover, `/api/request/cover?u=${encodeURIComponent("https://lh3.googleusercontent.com/cover1=w544-h544-l90-rj")}`);
-    assert.equal(body.results[2].cover, null, "pochette hors YouTube écartée");
+    const r = Object.fromEntries(body.results.map((x) => [x.title, x]));
+    assert.equal(r["Daft Punk"].plexArtistId, "100", "artiste déjà dans Nomad : à ouvrir");
+    assert.deepEqual(r.Justice.progress, { done: 17, total: 20 }, "terminée en partie : 17 / 20");
+    assert.match(r.Justice.error, /3 titre/);
+    assert.deepEqual(r.Homework.progress, { done: 3, total: 16 });
+    assert.match(r["One More Time"].error, /YouTube refuse/);
+    assert.equal(r["Random Access Memories"].cover, `/api/request/cover?u=${encodeURIComponent("https://lh3.googleusercontent.com/cover1=w544-h544-l90-rj")}`);
+    assert.equal(r["One More Time"].cover, null, "pochette hors YouTube écartée");
     assert.ok(!JSON.stringify(body).includes(MUSIC_TOKEN));
   });
 
@@ -268,11 +274,17 @@ describe("musique : albums, singles et titres", () => {
     assert.equal(after.body.results.find((r) => r.id === "aroundworld").status, "pending", "cache vidé après la demande");
     assert.equal((await post({ kind: "single", id: "MPREb_ONEMORETIME01" })).body.status, "pending");
     assert.equal((await post({ kind: "album", id: "MPREb_HOMEWORK00001" })).body.status, "processing");
+    const artist = await post({ kind: "artist", id: DAFT_ID });
+    assert.equal(artist.status, 201);
+    assert.equal(artist.body.status, "pending");
+    assert.deepEqual(music.posted.at(-1), { kind: "artist", id: DAFT_ID });
+    assert.equal((await post({ kind: "artist", id: JUSTICE_ID })).body.status, "pending", "terminée en partie : refaite");
   });
 
   test("demandes invalides refusées avant le service", async () => {
     const count = music.posted.length;
-    for (const body of [{}, { kind: "video", id: "aroundworld" }, { kind: "song", id: "MPREb_HOMEWORK00001" }, { kind: "album", id: "../../etc" }, { kind: "album", id: 5 }]) {
+    for (const body of [{}, { kind: "video", id: "aroundworld" }, { kind: "song", id: "MPREb_HOMEWORK00001" }, { kind: "album", id: "../../etc" }, { kind: "album", id: 5 },
+      { kind: "artist", id: "MPREb_HOMEWORK00001" }, { kind: "artist", id: "UC../../../../etc/passwd00" }, { kind: "album", id: DAFT_ID }]) {
       assert.equal((await post(body)).status, 400, JSON.stringify(body));
     }
     assert.equal(music.posted.length, count);
@@ -326,4 +338,7 @@ test("musique : correspondance avec la bibliothèque (featuring et radio edit ou
   assert.equal(status("song", "One More Time (feat. Clive)"), "112");
   assert.equal(status("album", "Random Access Memories", "Rockabye Baby!"), null, "autre artiste");
   assert.equal(formatMusicResult({ kind: "album", id: "x", title: "Homework", artist: "Daft Punk" }, null).status, "none", "sans index");
+  const withArtist = { builtAt: 2, entries: [...index.entries, { type: "artist", item: { id: "77", title: "Maitre Gims" } }] };
+  assert.equal(formatMusicResult({ kind: "artist", id: "x", title: "GIMS", artist: "GIMS" }, withArtist).plexArtistId, "77", "alias GIMS → Maitre Gims");
+  assert.equal(formatMusicResult({ kind: "artist", id: "x", title: "GIMS", artist: "GIMS" }, withArtist).status, "none", "artiste présent : toujours demandable");
 });

@@ -181,7 +181,8 @@ export interface RequestShow extends RequestResult {
 }
 
 // Musique demandée (service du LXC 103 : YouTube Music + yt-dlp)
-export type MusicKind = "album" | "single" | "ep" | "song";
+// artist : ses 20 titres les plus écoutés qui manquent à la bibliothèque
+export type MusicKind = "artist" | "album" | "single" | "ep" | "song";
 
 export interface MusicRequestResult {
   type: "music";
@@ -194,6 +195,8 @@ export interface MusicRequestResult {
   cover: string | null;
   status: RequestStatus;
   plexAlbumId: string | null; // album Nomad qui le contient déjà
-  progress: { done: number; total: number } | null;
+  plexArtistId: string | null; // artiste déjà dans Nomad
+  progress: { done: number; total: number } | null; // en cours, ou terminée en partie (17 / 20)
   error: string | null;
+  note: string | null; // « déjà tous dans la bibliothèque »
 }

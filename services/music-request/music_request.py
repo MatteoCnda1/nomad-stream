@@ -1,10 +1,18 @@
 #!/opt/media/venv-spotdl/bin/python3
 """Demandes de musique de Nomad (page « Demander », onglet Musique). Tourne dans le LXC 103.
 
-Recherche sur YouTube Music (albums, singles, EP et titres) et téléchargement à la demande : MP3
-320k par yt-dlp, tags et pochette posés avec mutagen, comme goofy_grab.py et ytm_artist_top.py.
+Recherche sur YouTube Music (artistes, albums, singles, EP et titres) et téléchargement à la
+demande : MP3 320k par yt-dlp, tags et pochette posés avec mutagen, comme goofy_grab.py et
+ytm_top_nas2.py. Ce qu'on demande :
+  - un album (single, EP) : l'album entier ;
+  - un titre : ce titre seul, rangé dans le dossier de son album avec son numéro de piste ;
+  - un artiste : ses ARTIST_TOP (20) titres les plus écoutés qui manquent à la bibliothèque (ceux
+    que Plex connaît déjà pour cet artiste, et les fichiers déjà dans son dossier, sont sautés).
 Rangement : <MUSIC_ROOT>/<Artiste>/<Album>/<NN> - <Titre>.mp3 (MUSIC_ROOT = /nas2/Music, qui fait
-partie de la bibliothèque Musique de Plex), puis analyse Plex du seul dossier ajouté.
+partie de la bibliothèque Musique de Plex), puis analyse Plex des seuls dossiers ajoutés.
+<Artiste> (et l'« artiste de l'album », TPE2) est le nom que Plex connaît déjà, sinon Plex crée un
+doublon : « GIMS » sur YouTube Music est « Maitre Gims » dans Plex (ALIASES, comme plex_name() de
+ranger_top_ytm.py, puis comparaison sans casse, accents ni ponctuation).
 
 Pourquoi pas Spotify ni spotDL : l'API de Spotify répond 403 (« Active premium subscription
 required for the owner of the app ») depuis début décembre 2026. Pourquoi pas Lidarr : en pause,
@@ -17,7 +25,11 @@ API (en-tête X-Nomad-Token obligatoire, même jeton que MUSIC_REQUEST_TOKEN de 
   GET  /health
   GET  /search?q=…           {"results": [{kind, id, title, artist, year, album, cover, request}]}
   GET  /requests             {"requests": [...]} (les 100 plus récentes)
-  POST /requests {kind, id}  kind : album | single | ep | song ; 201 (nouvelle) ou 200 (déjà là)
+  POST /requests {kind, id}  kind : artist | album | single | ep | song ; 201 (nouvelle) ou 200 (déjà là)
+
+Une demande en échec, ou terminée avec des titres manquants (« 17 / 20 »), peut être refaite :
+seuls les titres absents sont repris. Chaque titre a 3 essais espacés (yt-dlp reçoit souvent des
+« HTTP Error 403 » passagers) ; si YouTube bloque (« not a bot », 429), la demande s'arrête.
 
 Configuration (variables d'environnement, voir music-request.env.example) : MUSIC_REQUEST_TOKEN,
 MUSIC_REQUEST_LISTEN (0.0.0.0:5057), MUSIC_ROOT, MUSIC_REQUEST_STATE, MUSIC_REQUEST_WORK, YTDLP,
@@ -38,9 +50,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ALBUM_ID = re.compile(r"^MPREb_[A-Za-z0-9_-]{5,40}$")
 VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
-KINDS = {"album", "single", "ep", "song"}
+ARTIST_ID = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
+KINDS = {"artist", "album", "single", "ep", "song"}
+ID_FORMAT = {"artist": ARTIST_ID, "song": VIDEO_ID}  # les autres : ALBUM_ID
+ARTIST_TOP = 20
+RETRY_WAITS = (20, 60)  # secondes avant le 2e et le 3e essai d'un titre
 MAX_LISTED = 100
+# Noms YouTube Music → noms Plex que la comparaison simple ne trouve pas
+ALIASES = {"gims": "Maitre Gims"}
 BLOCKED = re.compile(r"not a bot|confirm you|cookies|HTTP Error 429|rate.?limit", re.I)
+# Erreurs passagères qui valent un nouvel essai (403 sur l'audio : fréquent, souvent levé ensuite)
+TRANSIENT = re.compile(r"HTTP Error 403|Forbidden|HTTP Error 5\d\d|timed? ?out|Connection|Temporary failure|fragment", re.I)
 
 
 def log(*a):
@@ -49,6 +69,16 @@ def log(*a):
 
 def norm(s):
     return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower())
+
+
+def clean(s):
+    """Titre comparable : sans « (feat. …) », « [Remastered] », casse ni accents."""
+    return norm(re.sub(r"\s*[(\[].*?[)\]]", "", s or ""))
+
+
+def file_title(name):
+    """« 03 - Titre.mp3 » → « Titre »."""
+    return re.sub(r"^\d+\s*[-.]\s*", "", os.path.splitext(name)[0])
 
 
 def safe(s, n=110):
@@ -70,7 +100,7 @@ def artists_of(item):
 
 
 def request_key(kind, id_):
-    return f"{'song' if kind == 'song' else 'album'}:{id_}"
+    return f"{kind if kind in ('song', 'artist') else 'album'}:{id_}"
 
 
 class Store:
@@ -128,24 +158,84 @@ def public(job):
     """Ce que Nomad voit d'une demande."""
     if not job:
         return None
-    keep = ("kind", "id", "title", "artist", "status", "error", "tracksDone", "tracksTotal", "created", "updated")
+    keep = ("kind", "id", "title", "artist", "status", "error", "note", "tracksDone", "tracksTotal", "created", "updated")
     return {k: job.get(k) for k in keep}
 
 
+class NoLibrary:
+    """Bibliothèque inconnue (Plex non configuré) : noms de YouTube Music, rien de déjà présent."""
+
+    def artist_name(self, name):
+        return ALIASES.get(norm(name), name)
+
+    def titles(self, name):
+        return set()
+
+
+class PlexLibrary:
+    """Artistes de la musique de Plex (section 5) : leur nom exact et leurs titres."""
+
+    def __init__(self, url, token, section="5", ttl=3600):
+        self.url, self.token, self.section, self.ttl = url.rstrip("/"), token, section, ttl
+        self.artists, self.loaded = {}, 0
+        self.lock = threading.Lock()
+
+    def get(self, path):
+        sep = "&" if "?" in path else "?"
+        req = urllib.request.Request(f"{self.url}{path}{sep}X-Plex-Token={self.token}", headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)["MediaContainer"].get("Metadata") or []
+
+    def find(self, name):
+        with self.lock:
+            if time.time() - self.loaded > self.ttl:
+                try:
+                    self.artists = {norm(a["title"]): a for a in self.get(f"/library/sections/{self.section}/all?type=8")}
+                    self.loaded = time.time()
+                except Exception as e:
+                    log("Plex : artistes illisibles :", e)
+            return self.artists.get(norm(ALIASES.get(norm(name), name)))
+
+    def artist_name(self, name):
+        found = self.find(name)
+        return found["title"] if found else ALIASES.get(norm(name), name)
+
+    def titles(self, name):
+        found = self.find(name)
+        if not found:
+            return set()
+        try:
+            return {clean(t.get("title")) for t in self.get(f"/library/metadata/{found['ratingKey']}/allLeaves")}
+        except Exception as e:
+            log("Plex : titres illisibles :", name, e)
+            return set()
+
+
 class MusicService:
-    def __init__(self, ytm, store, root, download, write, refresh, pause=2.0):
+    def __init__(self, ytm, store, root, download, write, refresh, library=None, pause=2.0, retry_waits=RETRY_WAITS):
         self.ytm = ytm  # ytmusicapi.YTMusic (ou un faux, en test)
         self.store = store
         self.root = root
         self.download = download  # (videoId, base) -> chemin du MP3, ou exception
         self.write = write  # (source, destination) : copie avec le bon propriétaire
         self.refresh = refresh  # (dossier) : analyse Plex
+        self.library = library or NoLibrary()  # noms et titres déjà dans Plex
         self.pause = pause
+        self.retry_waits = retry_waits
         self.wake = threading.Event()
 
     # --- recherche ---
     def search(self, q):
         results = []
+        nq = norm(q)
+        # Artistes : le premier que propose YouTube Music, et ceux dont le nom est cherché
+        for i, r in enumerate((self.ytm.search(q, filter="artists", limit=5) or [])[:5]):
+            name = r.get("artist") or ""
+            if r.get("resultType") != "artist" or not ARTIST_ID.match(r.get("browseId") or "") or not name:
+                continue
+            if i == 0 or (norm(name) and norm(name) in nq):
+                results.append({"kind": "artist", "id": r["browseId"], "title": name, "artist": name,
+                                "year": None, "album": None, "cover": cover_url(r.get("thumbnails"))})
         for r in self.ytm.search(q, filter="albums", limit=20) or []:
             kind = str(r.get("type") or "Album").lower()
             if r.get("resultType") != "album" or not ALBUM_ID.match(r.get("browseId") or ""):
@@ -171,11 +261,10 @@ class MusicService:
                 "album": (r.get("album") or {}).get("name"),
                 "cover": cover_url(r.get("thumbnails")),
             })
-        # Les sorties de l'artiste cherché d'abord (YouTube Music mêle hommages, reprises et
-        # berceuses à la discographie), chacune dans l'ordre de YouTube Music, titres à la fin
-        nq = norm(q)
+        # Artistes, puis les sorties de l'artiste cherché (YouTube Music mêle hommages, reprises
+        # et berceuses à la discographie), chacune dans l'ordre de YouTube Music, titres à la fin
         own = lambda r: bool(norm(r["artist"].split(" & ")[0])) and norm(r["artist"].split(" & ")[0]) in nq
-        results.sort(key=lambda r: (r["kind"] == "song", not own(r)))
+        results.sort(key=lambda r: (r["kind"] != "artist", r["kind"] == "song", not own(r)))
         for r in results:
             r["request"] = public(self.store.get(request_key(r["kind"], r["id"])))
         return results
@@ -183,17 +272,18 @@ class MusicService:
     # --- demandes ---
     def request(self, kind, id_):
         if kind not in KINDS:
-            raise ValueError("kind invalide (album, single, ep ou song)")
-        if not (VIDEO_ID if kind == "song" else ALBUM_ID).match(id_ or ""):
+            raise ValueError("kind invalide (artist, album, single, ep ou song)")
+        if not ID_FORMAT.get(kind, ALBUM_ID).match(id_ or ""):
             raise ValueError("identifiant invalide")
         key = request_key(kind, id_)
         existing = self.store.get(key)
-        if existing and existing["status"] != "failed":
+        incomplete = existing and existing["status"] == "done" and (existing.get("tracksDone") or 0) < (existing.get("tracksTotal") or 0)
+        if existing and existing["status"] != "failed" and not incomplete:
             return public(existing), False
         now = time.time()
         job = self.store.add(key, {
             "key": key, "kind": kind, "id": id_, "title": None, "artist": None, "status": "queued",
-            "error": None, "tracksDone": 0, "tracksTotal": None, "created": now, "updated": now,
+            "error": None, "note": None, "tracksDone": 0, "tracksTotal": None, "created": now, "updated": now,
         })
         log("demande :", key)
         self.wake.set()
@@ -204,7 +294,29 @@ class MusicService:
 
     # --- téléchargement ---
     def plan(self, job):
-        """(artiste de l'album, album, année, pochette, [(numéro, videoId, titre, artistes)])."""
+        """(titre de la demande, artiste, [titres]) ; titre : {number, total, video_id, title,
+        artists, album, year, cover}. L'artiste est le nom de YouTube Music (pas encore celui de Plex)."""
+        def item(number, video_id, title, artists, album, year, cover, total=None):
+            return {"number": number, "total": total, "video_id": video_id, "title": title, "artists": artists,
+                    "album": album or "Singles", "year": year, "cover": cover}
+
+        if job["kind"] == "artist":
+            a = self.ytm.get_artist(job["id"])
+            name = a.get("name") or "Inconnu"
+            songs = (a.get("songs") or {}).get("results") or []
+            playlist = (a.get("songs") or {}).get("browseId")
+            if playlist:
+                try:
+                    songs = self.ytm.get_playlist(playlist, limit=60).get("tracks") or songs
+                except Exception as e:
+                    log("  liste des titres de l'artiste illisible :", e)
+            items = [
+                item(None, t["videoId"], t.get("title"), artists_of(t) or [name], (t.get("album") or {}).get("name"), None,
+                     cover_url(t.get("thumbnails")))
+                for t in songs
+                if t.get("videoId") and t.get("title") and t.get("isAvailable", True) is not False
+            ]
+            return name, name, items
         if job["kind"] == "song":
             w = self.ytm.get_watch_playlist(job["id"], limit=1)["tracks"][0]
             album = w.get("album") or {}
@@ -212,60 +324,109 @@ class MusicService:
                 a = self.ytm.get_album(album["id"])
                 for n, t in enumerate(a.get("tracks") or [], 1):
                     if t.get("videoId") == job["id"] or norm(t.get("title")) == norm(w.get("title")):
-                        return (artists_of(a)[0] if artists_of(a) else "Inconnu", a.get("title") or album.get("name"),
-                                a.get("year"), cover_url(a.get("thumbnails")),
-                                [(t.get("trackNumber") or n, job["id"], t.get("title") or w.get("title"), artists_of(t) or artists_of(a))])
+                        arts = artists_of(a) or ["Inconnu"]
+                        title = t.get("title") or w.get("title")
+                        return title, arts[0], [item(t.get("trackNumber") or n, job["id"], title, artists_of(t) or arts,
+                                                     a.get("title") or album.get("name"), a.get("year"), cover_url(a.get("thumbnails")))]
             arts = artists_of(w) or ["Inconnu"]
-            return arts[0], album.get("name") or "Singles", w.get("year"), cover_url(w.get("thumbnail")), [(None, job["id"], w.get("title"), arts)]
+            return w.get("title"), arts[0], [item(None, job["id"], w.get("title"), arts, album.get("name"), w.get("year"),
+                                                  cover_url(w.get("thumbnail")))]
         a = self.ytm.get_album(job["id"])
         arts = artists_of(a) or ["Inconnu"]
-        tracks = [
-            (t.get("trackNumber") or n, t["videoId"], t.get("title"), artists_of(t) or arts)
-            for n, t in enumerate(a.get("tracks") or [], 1)
-            if t.get("videoId") and t.get("isAvailable", True) is not False
+        tracks = [t for t in a.get("tracks") or [] if t.get("videoId") and t.get("isAvailable", True) is not False]
+        cover = cover_url(a.get("thumbnails"))
+        return a.get("title"), arts[0], [
+            item(t.get("trackNumber") or n, t["videoId"], t.get("title"), artists_of(t) or arts, a.get("title"), a.get("year"),
+                 cover, total=len(tracks))
+            for n, t in enumerate(tracks, 1)
         ]
-        return arts[0], a.get("title"), a.get("year"), cover_url(a.get("thumbnails")), tracks
+
+    def present(self, artist_dir):
+        """Titres déjà dans le dossier de l'artiste (fichiers pas encore vus par Plex compris)."""
+        found = set()
+        for _, _, files in os.walk(artist_dir):
+            found.update(clean(file_title(f)) for f in files if f.lower().endswith((".mp3", ".flac", ".m4a", ".opus", ".ogg")))
+        return found
+
+    def fetch(self, video_id):
+        """MP3 d'un titre, en 3 essais espacés si l'erreur est passagère ; YouTube qui bloque arrête tout."""
+        for attempt, wait in enumerate((0, *self.retry_waits)):
+            if wait:
+                time.sleep(wait)
+            try:
+                return self.download(video_id, video_id)
+            except Exception as e:
+                if BLOCKED.search(str(e)) or not TRANSIENT.search(str(e)) or attempt == len(self.retry_waits):
+                    raise
+                log(f"  essai {attempt + 1} raté, nouvel essai dans {self.retry_waits[attempt]} s :", str(e)[-120:])
 
     def run_job(self, job):
         key = job["key"]
         try:
-            album_artist, album, year, cover, tracks = self.plan(job)
+            label, yt_artist, items = self.plan(job)
         except Exception as e:
             log("introuvable :", key, e)
             return self.store.update(key, status="failed", error="Introuvable sur YouTube Music")
-        if not tracks:
+        artist = self.library.artist_name(yt_artist)
+        artist_dir = os.path.join(self.root, safe(artist))
+        if job["kind"] == "artist":
+            # Les plus écoutés qui manquent : ni dans Plex, ni déjà dans le dossier
+            have = self.library.titles(yt_artist) | self.present(artist_dir)
+            todo, seen = [], set()
+            for it in items:
+                c = clean(it["title"])
+                if c and c not in have and c not in seen:
+                    seen.add(c)
+                    todo.append(it)
+            items = todo[:ARTIST_TOP]
+            if not items:
+                return self.store.update(key, status="done", title=label, artist=artist, tracksDone=0, tracksTotal=0, error=None,
+                                         note="Ses titres les plus écoutés sont déjà tous dans la bibliothèque")
+        if not items:
             return self.store.update(key, status="failed", error="Aucun titre disponible")
-        folder = os.path.join(self.root, safe(album_artist), safe(album or "Singles"))
-        self.store.update(key, status="downloading", title=album if job["kind"] != "song" else tracks[0][2],
-                          artist=album_artist, tracksTotal=len(tracks), tracksDone=0, error=None)
-        image = fetch_cover(cover)
+        self.store.update(key, status="downloading", title=label, artist=artist, tracksTotal=len(items), tracksDone=0,
+                          error=None, note=None)
+        images, folders = {}, []
         done, failed = 0, 0
-        for number, video_id, title, track_artists in tracks:
-            name = f"{int(number):02d} - {safe(title)}.mp3" if number else f"{safe(title)}.mp3"
+        for it in items:
+            folder = os.path.join(artist_dir, safe(it["album"]))
+            name = f"{int(it['number']):02d} - {safe(it['title'])}.mp3" if it["number"] else f"{safe(it['title'])}.mp3"
             dest = os.path.join(folder, name)
             if not os.path.exists(dest):
                 try:
-                    mp3 = self.download(video_id, video_id)
-                    tag(mp3, title=title, artists=" & ".join(track_artists[:3]), album_artist=album_artist, album=album,
-                        number=number, total=len(tracks) if job["kind"] != "song" else None, year=year, image=image,
-                        source=video_id)
+                    mp3 = self.fetch(it["video_id"])
+                    if it["cover"] not in images:
+                        images[it["cover"]] = fetch_cover(it["cover"])
+                    tag(mp3, title=it["title"], artists=" & ".join(it["artists"][:3]), album_artist=artist, album=it["album"],
+                        number=it["number"], total=it["total"], year=it["year"], image=images[it["cover"]], source=it["video_id"])
                     self.write(mp3, dest)
                     os.remove(mp3)
                 except Exception as e:
                     failed += 1
-                    log("  échec", title, "|", str(e)[-200:])
+                    log("  échec", it["title"], "|", str(e)[-200:])
                     if BLOCKED.search(str(e)):
+                        if done:
+                            self.refresh_all(folders)
                         return self.store.update(key, status="failed", tracksDone=done,
                                                  error="YouTube refuse les téléchargements pour l'instant, réessayez plus tard")
                     continue
                 time.sleep(self.pause)
+            if folder not in folders:
+                folders.append(folder)
             done += 1
             self.store.update(key, tracksDone=done)
         if done == 0:
             return self.store.update(key, status="failed", error="Aucun titre n'a pu être téléchargé")
-        self.refresh(folder)
-        log("fini :", key, f"{done}/{len(tracks)}", folder)
-        return self.store.update(key, status="done", error=f"{failed} titre(s) introuvable(s)" if failed else None)
+        self.refresh_all(folders)
+        log("fini :", key, f"{done}/{len(items)}", artist_dir)
+        return self.store.update(key, status="done",
+                                 error=f"{failed} titre(s) introuvable(s) pour l'instant, réessayez plus tard" if failed else None)
+
+    def refresh_all(self, folders):
+        # Un seul passage de Plex sur le dossier de l'artiste quand plusieurs albums ont reçu des titres
+        parents = {os.path.dirname(f) for f in folders}
+        for f in (parents if len(folders) > 1 and len(parents) == 1 else folders):
+            self.refresh(f)
 
     def worker(self):
         while True:
@@ -429,6 +590,8 @@ def main():
         download=make_download(os.environ.get("YTDLP", "/opt/media/venv-spotdl/bin/yt-dlp"), work),
         write=make_write(int(os.environ.get("WRITE_UID", "1000"))),
         refresh=make_refresh(os.environ.get("PLEX_URL"), os.environ.get("PLEX_TOKEN")),
+        library=PlexLibrary(os.environ["PLEX_URL"], os.environ["PLEX_TOKEN"])
+        if os.environ.get("PLEX_URL") and os.environ.get("PLEX_TOKEN") else None,
     )
     try:
         if shutil.disk_usage(service.root).free < 20e9:
