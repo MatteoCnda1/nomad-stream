@@ -18,6 +18,7 @@ export interface Route {
   musicSection?: MusicSection; // onglet de la musique (absent = Artistes)
   sort?: string; // tri des listes Films / Séries / Animés (absent = tri par défaut)
   q?: string; // recherche (dans la bibliothèque, ou de titres à demander)
+  requestKind?: "music"; // page « Demander » : onglet Musique (absent = films et séries)
 }
 
 const TAB_PATHS: Record<Tab, string> = {
@@ -67,7 +68,7 @@ export function parseRoute(pathname: string, search = ""): Route {
     case "recherche":
       return { tab: "search", q: params.get("q") ?? "" };
     case "demander":
-      return { tab: "request", q: params.get("q") ?? "" };
+      return { tab: "request", q: params.get("q") ?? "", ...(params.get("type") === "musique" && { requestKind: "music" as const }) };
     case "ma-liste":
       return { tab: "wishlist" };
     case "compte":
@@ -104,7 +105,7 @@ export function routePath(r: Route): string {
     case "search":
       return withQuery("/recherche", { q: r.q || undefined });
     case "request":
-      return withQuery("/demander", { q: r.q || undefined });
+      return withQuery("/demander", { q: r.q || undefined, type: r.requestKind === "music" ? "musique" : undefined });
     default:
       return TAB_PATHS[r.tab];
   }

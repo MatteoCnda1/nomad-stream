@@ -336,10 +336,14 @@ const Shell: React.FC = () => {
             {tab === "request" && (
               <RequestView
                 query={route.q ?? ""}
-                setQuery={(q) => navigate({ tab: "request", q }, { replace: true })}
+                setQuery={(q) => navigate({ tab: "request", q, requestKind: route.requestKind }, { replace: true })}
+                kind={route.requestKind === "music" ? "music" : "video"}
+                setKind={(k) => navigate({ tab: "request", q: route.q, requestKind: k === "music" ? "music" : undefined }, { replace: true })}
                 onClose={() => back({ tab: "search" })}
                 onOpenMovie={handleOpenMovie}
                 onOpenShow={(id) => handleOpenShow(id)}
+                onOpenAlbum={handleOpenAlbum}
+                onOpenArtist={(artistId) => navigate({ tab: "music", artistId })}
               />
             )}
           </div>

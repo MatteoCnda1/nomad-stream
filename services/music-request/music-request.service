@@ -1,0 +1,20 @@
+# Demandes de musique de Nomad (LXC 103). Installé par install.sh.
+[Unit]
+Description=Nomad : demandes de musique (YouTube Music, yt-dlp)
+After=network-online.target remote-fs.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/opt/media/secrets.env
+EnvironmentFile=/etc/music-request.env
+Environment=HOME=/var/tmp/music-request
+ExecStart=/opt/media/venv-spotdl/bin/python3 /opt/media/jobs/music_request.py
+Restart=on-failure
+RestartSec=10
+Nice=10
+IOSchedulingClass=idle
+StandardOutput=append:/var/log/media-jobs/music-request.log
+StandardError=append:/var/log/media-jobs/music-request.log
+
+[Install]
+WantedBy=multi-user.target
