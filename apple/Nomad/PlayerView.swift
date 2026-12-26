@@ -22,6 +22,7 @@ struct PlayerScreen: View {
     @Environment(PlayerPresenter.self) private var presenter
     @State private var session: VideoSession
     @State private var showControls = true
+    @AppStorage("player.stats") private var showStats = false
 
     init(request: PlayRequest) {
         self.request = request
@@ -58,6 +59,11 @@ struct PlayerScreen: View {
 
             VStack {
                 topBar
+                if showStats {
+                    PlaybackStatsPanel(session: session)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .allowsHitTesting(false)
+                }
                 Spacer()
                 if let next = session.nextEpisode, let c = session.countdown {
                     nextBanner(next, countdown: c)
@@ -93,16 +99,14 @@ struct PlayerScreen: View {
                 Text(mode.rawValue).font(.caption2).padding(.horizontal, 8).padding(.vertical, 4)
                     .background(.ultraThinMaterial, in: Capsule())
             }
-            if session.detail != nil && session.mode != .local {
-                tracksMenu
-            }
+            tracksMenu
         }
         .buttonStyle(.plain)
     }
 
     private var tracksMenu: some View {
         Menu {
-            if let d = session.detail {
+            if let d = session.detail, session.mode != .local {
                 if d.audioStreams.count > 1 {
                     Picker("Audio", selection: Binding(get: { session.audioId }, set: { session.audioId = $0; session.reload() })) {
                         ForEach(d.audioStreams) { Text($0.label).tag(Optional($0.id)) }
@@ -115,10 +119,14 @@ struct PlayerScreen: View {
                 }
                 .pickerStyle(.menu)
             }
-            Picker("Qualité", selection: Binding(get: { session.quality }, set: { session.quality = $0; session.reload() })) {
-                ForEach(VideoQuality.allCases) { Text($0.label).tag($0) }
+            if session.detail != nil, session.mode != .local {
+                Picker("Qualité", selection: Binding(get: { session.quality }, set: { session.quality = $0; session.reload() })) {
+                    ForEach(VideoQuality.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.menu)
             }
-            .pickerStyle(.menu)
+            Divider()
+            Toggle("Statistiques", systemImage: "chart.bar.xaxis", isOn: $showStats)
         } label: {
             Image(systemName: "captions.bubble").font(.headline).padding(10)
                 .background(.ultraThinMaterial, in: Circle())

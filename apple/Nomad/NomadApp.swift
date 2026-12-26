@@ -52,6 +52,7 @@ struct RootView: View {
             case .ready: MainView()
             }
         }
+        .modifier(MusicPresentation())
         .task {
             await session.start()
             DownloadManager.shared.resume()
@@ -71,7 +72,7 @@ struct UnreachableView: View {
                 ContentUnavailableView {
                     Label("Nomad injoignable", systemImage: "wifi.exclamationmark")
                 } description: {
-                    Text("\(message)\n\nVérifie que Tailscale est activé sur cet appareil.")
+                    Text(message)
                 } actions: {
                     Button("Réessayer") { Task { await session.start() } }
                         .buttonStyle(.borderedProminent)
@@ -80,7 +81,8 @@ struct UnreachableView: View {
                     }
                 }
             }
-            .withMiniPlayer()
+            .musicDestinations()
         }
+        .withMiniPlayer()
     }
 }

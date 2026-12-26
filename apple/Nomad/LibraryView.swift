@@ -1,12 +1,28 @@
 import SwiftUI
 
 struct LibraryView: View {
-    enum Kind { case movies, shows
+    enum Kind { case movies, shows, anime
         var path: String { self == .movies ? "/api/movies" : "/api/shows" }
-        var title: String { self == .movies ? "Films" : "Séries" }
+        var title: String {
+            switch self {
+            case .movies: "Films"
+            case .shows: "Séries"
+            case .anime: "Animés"
+            }
+        }
+        /// Séries et animés séparés (un serveur plus ancien ignore `kind` et renvoie tout).
+        var query: [String: String] {
+            switch self {
+            case .movies: [:]
+            case .shows: ["kind": "series"]
+            case .anime: ["kind": "anime"]
+            }
+        }
     }
 
     let kind: Kind
+    /// Sélecteur Films / Séries / Animés en haut de la grille (onglet « Vidéos » de l'iPhone).
+    var kindPicker: Binding<Kind>? = nil
     @State private var items: [MediaItem] = []
     @State private var total = Int.max
     @State private var loading = false
@@ -17,9 +33,19 @@ struct LibraryView: View {
 
     var body: some View {
         ScrollView {
+            if let kindPicker {
+                Picker("Catégorie", selection: kindPicker) {
+                    Text("Films").tag(Kind.movies)
+                    Text("Séries").tag(Kind.shows)
+                    Text("Animés").tag(Kind.anime)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal)
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], spacing: 16) {
                 ForEach(items) { item in
                     ItemLink(item: item) { PosterCard(item: item) }
+                        .contextMenu { SaveMenuButton(item: item) }
                         .onAppear { if item.id == items.last?.id { Task { await loadMore() } } }
                 }
             }
@@ -30,11 +56,14 @@ struct LibraryView: View {
         .navigationTitle(kind.title)
         .toolbar {
             ToolbarItem {
-                Picker("Tri", selection: $sort) {
-                    Text("Titre").tag("titleSort:asc")
-                    Text("Ajout récent").tag("addedAt:desc")
-                    Text("Année").tag("year:desc")
-                }
+                Menu {
+                    Picker("Tri", selection: $sort) {
+                        Text("Titre").tag("titleSort:asc")
+                        Text("Ajout récent").tag("addedAt:desc")
+                        Text("Année").tag("year:desc")
+                        Text("Meilleures notes").tag("rating:desc")
+                    }
+                } label: { Label("Tri", systemImage: "arrow.up.arrow.down") }
             }
         }
         .onChange(of: sort) { Task { await reload() } }
@@ -51,9 +80,9 @@ struct LibraryView: View {
         guard !loading, items.count < total else { return }
         loading = true; defer { loading = false }
         do {
-            let page: Page = try await API.shared.get(kind.path, query: [
+            let page: Page = try await API.shared.get(kind.path, query: kind.query.merging([
                 "offset": "\(items.count)", "limit": "\(pageSize)", "sort": sort,
-            ])
+            ]) { $1 })
             items += page.items.filter { new in !items.contains { $0.id == new.id } }
             total = page.items.isEmpty ? items.count : page.totalSize
             error = nil

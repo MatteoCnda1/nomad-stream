@@ -16,6 +16,8 @@ struct DownloadEntry: Codable, Identifiable, Hashable {
     var size: Int64?
     var position: Double = 0
     var addedAt = Date()
+    /// Titre venu d'une playlist téléchargée : effacé s'il n'est plus dans aucune.
+    var viaPlaylist: Bool?
 
     var isTrack: Bool { item.isTrack }
 }
@@ -28,6 +30,10 @@ final class DownloadManager {
     static let shared = DownloadManager()
 
     private(set) var entries: [DownloadEntry] = []
+    /// Playlists gardées sur l'appareil (comme sur le web) : leurs nouveaux titres se téléchargent,
+    /// ceux retirés s'effacent. Rangées par playlist, avec son profil et ses derniers titres connus,
+    /// pour ne rien effacer d'un autre profil.
+    private(set) var synced: [String: SyncedPlaylist] = DownloadManager.loadSynced()
     private let transfer = TransferDelegate()
     private var polling: Set<String> = []
 
@@ -92,14 +98,89 @@ final class DownloadManager {
     }
 
     /// Titres de musique : fichiers audio d'origine.
-    func download(tracks: [MediaItem]) {
+    func download(tracks: [MediaItem], viaPlaylist: Bool = false) {
         for t in tracks where status(of: t.id) == nil {
             guard let path = t.audioPath else { continue }
-            let e = DownloadEntry(key: "track-\(t.id)", item: t, state: .downloading)
+            var e = DownloadEntry(key: "track-\(t.id)", item: t, state: .downloading)
+            if viaPlaylist { e.viaPlaylist = true }
             entries.append(e)
             transfer.start(key: e.key, url: API.shared.url(path))
         }
         persist()
+    }
+
+    // MARK: Playlists téléchargées
+
+    struct SyncedPlaylist: Codable {
+        let profileId: String
+        var trackIds: [String]
+    }
+
+    /// Clé d'une playlist : « Titres likés » a le même identifiant dans chaque profil.
+    private func syncKey(_ profileId: String, _ playlistId: String) -> String { "\(profileId)/\(playlistId)" }
+
+    func isSynced(_ playlistId: String, profileId: String?) -> Bool {
+        profileId.map { synced[syncKey($0, playlistId)] != nil } ?? false
+    }
+
+    /// Titres prêts sur le total téléchargeable de la playlist.
+    func progress(of pl: Playlist) -> (done: Int, total: Int) {
+        let tracks = pl.tracks.filter { $0.audioPath != nil }
+        return (tracks.filter { status(of: $0.id)?.state == .ready }.count, tracks.count)
+    }
+
+    func enableSync(_ pl: Playlist, profileId: String) {
+        synced[syncKey(profileId, pl.id)] = SyncedPlaylist(profileId: profileId, trackIds: pl.tracks.map(\.id))
+        saveSynced()
+        download(tracks: pl.tracks, viaPlaylist: true)
+    }
+
+    func disableSync(_ playlistId: String, profileId: String) {
+        synced[syncKey(profileId, playlistId)] = nil
+        saveSynced()
+        prune()
+    }
+
+    /// Playlists du profil à jour (chargées du serveur ou modifiées ici) : titres ajoutés téléchargés,
+    /// titres retirés effacés, playlist supprimée oubliée.
+    func sync(profileId: String, playlists: [Playlist]) {
+        var wanted: [MediaItem] = []
+        for (key, sp) in synced where sp.profileId == profileId {
+            let id = String(key.dropFirst(profileId.count + 1))
+            if let pl = playlists.first(where: { $0.id == id }) {
+                synced[key]?.trackIds = pl.tracks.map(\.id)
+                wanted += pl.tracks
+            } else {
+                synced[key] = nil
+            }
+        }
+        saveSynced()
+        download(tracks: wanted, viaPlaylist: true)
+        prune()
+    }
+
+    /// Efface les titres venus d'une playlist qui ne sont plus dans aucune playlist téléchargée.
+    private func prune() {
+        let keep = Set(synced.values.flatMap(\.trackIds))
+        for e in entries where e.viaPlaylist == true && !keep.contains(e.item.id) { remove(e) }
+    }
+
+    private static let syncedKey = "download.playlists"
+
+    private static func loadSynced() -> [String: SyncedPlaylist] {
+        guard let data = UserDefaults.standard.data(forKey: syncedKey),
+              let value = try? JSONDecoder().decode([String: SyncedPlaylist].self, from: data) else { return [:] }
+        return value
+    }
+
+    private func saveSynced() {
+        if let data = try? JSONEncoder().encode(synced) { UserDefaults.standard.set(data, forKey: Self.syncedKey) }
+    }
+
+    /// Place libre sur l'appareil (affichée sous les téléchargements).
+    var freeBytes: Int64? {
+        let values = try? DownloadStore.folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage
     }
 
     func remove(_ e: DownloadEntry) {

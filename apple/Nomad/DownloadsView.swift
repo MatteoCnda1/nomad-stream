@@ -28,8 +28,8 @@ struct DownloadsView: View {
                 Section {
                     let ready = downloads.tracks.filter { $0.state == .ready }.map(\.item)
                     ForEach(Array(downloads.tracks.enumerated()), id: \.element.id) { _, e in
-                        TrackRow(track: e.item, showArtist: true) {
-                            if let i = ready.firstIndex(of: e.item) { MusicPlayer.shared.play(ready, startAt: i, title: "Téléchargements") }
+                        TrackRow(track: e.item) {
+                            if let i = ready.firstIndex(of: e.item) { MusicPlayer.shared.play(ready, startAt: i, context: .downloads) }
                         }
                         .swipeActions { Button("Supprimer", role: .destructive) { downloads.remove(e) } }
                     }
@@ -37,15 +37,14 @@ struct DownloadsView: View {
                     HStack {
                         Text("Musique")
                         Spacer()
-                        Button("Tout lire") { MusicPlayer.shared.play(downloads.tracks.filter { $0.state == .ready }.map(\.item), title: "Téléchargements") }
+                        Button("Tout lire") { MusicPlayer.shared.play(downloads.tracks.filter { $0.state == .ready }.map(\.item), context: .downloads) }
                             .font(.caption)
                     }
                 }
             }
-            if downloads.usedBytes > 0 {
+            if downloads.usedBytes > 0 || !downloads.entries.isEmpty {
                 Section {
-                    Text("Espace utilisé : " + ByteCountFormatter.string(fromByteCount: downloads.usedBytes, countStyle: .file))
-                        .font(.caption).foregroundStyle(.secondary)
+                    StorageBar(used: downloads.usedBytes, free: downloads.freeBytes)
                 }
             }
         }
@@ -79,4 +78,34 @@ private struct VideoRow: View {
         }
         .contentShape(Rectangle())
     }
+}
+
+/// Espace pris par Nomad et place libre sur l'appareil (le web montre le quota du navigateur).
+private struct StorageBar: View {
+    let used: Int64
+    let free: Int64?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Nomad : \(format(used))")
+                Spacer()
+                if let free { Text("\(format(free)) libres").foregroundStyle(Theme.secondaryText) }
+            }
+            .font(.footnote)
+            if let free, used + free > 0 {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.15))
+                        Capsule().fill(Color.accentColor)
+                            .frame(width: max(4, geo.size.width * CGFloat(Double(used) / Double(used + free))))
+                    }
+                }
+                .frame(height: 6)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func format(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
 }
