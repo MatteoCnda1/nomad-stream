@@ -129,8 +129,12 @@ export interface SpotifyLink {
   truncated?: boolean; // plus de 100 titres : seuls les 100 premiers ont pu être lus
   syncedAt: number;
   rev: number;
-  tracks: { sid: string; title: string; artists: string[]; durationMs?: number | null; status: SpotifyTrackStatus }[];
+  // source : « FLAC · Soulseek », « MP3 · YouTube »… pour un titre téléchargé
+  tracks: { sid: string; title: string; artists: string[]; durationMs?: number | null; status: SpotifyTrackStatus; source?: string }[];
 }
+
+// Titres téléchargés par source et qualité : { "FLAC · Soulseek": 8, "MP3 · YouTube": 2 }
+export type SourceCounts = Record<string, number>;
 
 export interface SpotifyProgress {
   total: number;
@@ -138,6 +142,7 @@ export interface SpotifyProgress {
   pending: number;
   notFound: number;
   missing: number;
+  sources?: SourceCounts | null;
 }
 
 export interface SpotifyPreview {
@@ -238,4 +243,5 @@ export interface MusicRequestResult {
   progress: { done: number; total: number } | null; // en cours, ou terminée en partie (17 / 20)
   error: string | null;
   note: string | null; // « déjà tous dans la bibliothèque »
+  sources?: SourceCounts | null; // source et qualité des titres faits
 }

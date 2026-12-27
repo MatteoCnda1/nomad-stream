@@ -285,7 +285,7 @@ describe("import d'une playlist Spotify", () => {
     assert.deepEqual(titles(pl).slice(1), ["Nightcall", "Crazy In Love (feat. JAY-Z)"]);
     assert.match(titles(pl)[0], /^Get Lucky/);
     assert.ok(pl.tracks.every((t) => t.spotifyId && t.partId));
-    assert.deepEqual(body.progress, { total: 6, inLibrary: 3, pending: 3, notFound: 0, missing: 0 });
+    assert.deepEqual(body.progress, { total: 6, inLibrary: 3, pending: 3, notFound: 0, missing: 0, sources: null });
     const lot = music.posted.at(-1);
     assert.equal(lot.kind, "tracks");
     assert.equal(lot.id, `sp_${PLAYLIST_ID}`);
@@ -301,7 +301,11 @@ describe("import d'une playlist Spotify", () => {
     assert.equal(put.status, 200);
 
     music.setItem(`sp_${PLAYLIST_ID}`, sid("onemoretime"), { status: "notfound" });
-    music.setItem(`sp_${PLAYLIST_ID}`, sid("aroundworld"), { status: "done", got: { title: "Around the World", artist: "Daft Punk", album: "Homework" } });
+    music.setItem(`sp_${PLAYLIST_ID}`, sid("aroundworld"), {
+      status: "done",
+      source: "FLAC · Soulseek",
+      got: { title: "Around the World", artist: "Daft Punk", album: "Homework" },
+    });
     plex.addTrack(130, "Around the World", "Daft Punk", "Homework");
     // L'index est reconstruit en arrière-plan au premier passage : le suivant voit le titre
     let status;
@@ -310,7 +314,7 @@ describe("import d'une playlist Spotify", () => {
       if (status.progress.inLibrary === 4) break;
       await new Promise((r) => setTimeout(r, 100));
     }
-    assert.deepEqual(status.progress, { total: 6, inLibrary: 4, pending: 1, notFound: 1, missing: 0 });
+    assert.deepEqual(status.progress, { total: 6, inLibrary: 4, pending: 1, notFound: 1, missing: 0, sources: { "FLAC · Soulseek": 1 } });
     const after = await playlist(plid);
     assert.deepEqual(titles(after).slice(1), ["Nightcall", "Highway to Hell", "Crazy In Love (feat. JAY-Z)", "Around the World"]);
     assert.equal(after.tracks[2].spotifyId, undefined, "l'ajout manuel n'a pas d'origine Spotify");
@@ -356,7 +360,7 @@ describe("import d'une playlist Spotify", () => {
       "Nightcall", "Highway to Hell", "Crazy In Love (feat. JAY-Z)", "Around the World", "Genesis",
     ]);
     assert.match(titles(after)[3], /^Get Lucky/);
-    assert.deepEqual(body.progress, { total: 5, inLibrary: 5, pending: 0, notFound: 0, missing: 0 });
+    assert.deepEqual(body.progress, { total: 5, inLibrary: 5, pending: 0, notFound: 0, missing: 0, sources: { "FLAC · Soulseek": 1 } });
     assert.equal((await call("GET", `/api/profiles/${pid}/data`)).body.playlists.filter((p) => p.spotify).length, 1);
     const preview = await call("GET", `/api/profiles/${pid}/spotify/preview?url=${PLAYLIST_ID}`);
     assert.deepEqual(preview.body.existing, { id: plid, title: "Ma soirée" });
@@ -388,6 +392,6 @@ describe("import sans service de musique", () => {
     const post = (p, body) => fetch(`${gw.base}${p}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
     const { id } = await post("/api/profiles", { name: "Test" });
     const body = await post(`/api/profiles/${id}/spotify/import`, { url: PLAYLIST_ID });
-    assert.deepEqual(body.progress, { total: 6, inLibrary: 3, pending: 0, notFound: 0, missing: 3 });
+    assert.deepEqual(body.progress, { total: 6, inLibrary: 3, pending: 0, notFound: 0, missing: 3, sources: null });
   });
 });

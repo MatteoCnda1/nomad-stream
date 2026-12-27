@@ -7,7 +7,8 @@ import { normalize } from "./search.js";
 
 // État d'une demande du service → état affiché par Nomad (mêmes mots que les films et séries) ;
 // terminée avec des titres manquants (« 17 / 20 ») : en partie
-const REQUEST_STATUS = { queued: "pending", downloading: "processing", done: "available", failed: "failed" };
+// waiting : album confié à Lidarr (torrent), en attente de son import
+const REQUEST_STATUS = { queued: "pending", downloading: "processing", waiting: "processing", done: "available", failed: "failed" };
 const incomplete = (req) => req?.status === "done" && (req.tracksDone || 0) < (req.tracksTotal || 0);
 const requestStatus = (req) => (incomplete(req) ? "partial" : REQUEST_STATUS[req?.status] || "none");
 
@@ -73,6 +74,16 @@ function libraryMatcher(index) {
   return matcher;
 }
 
+// Source et qualité des titres faits, telles que le service les donne (« FLAC · Soulseek »)
+export function cleanSources(sources) {
+  if (!sources || typeof sources !== "object") return null;
+  const out = {};
+  for (const [label, n] of Object.entries(sources).slice(0, 10)) {
+    if (typeof label === "string" && label.length <= 40 && Number.isInteger(n) && n > 0) out[label] = n;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 // Résultat du service → format de Nomad
 export function formatMusicResult(r, index) {
   const m = libraryMatcher(index);
@@ -98,9 +109,10 @@ export function formatMusicResult(r, index) {
     plexAlbumId: plexAlbum ? String(plexAlbum) : null,
     plexArtistId: plexArtist ? String(plexArtist) : null,
     // En cours ou terminée en partie : titres faits sur le total ; en échec : la raison
-    progress: req && (req.status === "downloading" || incomplete(req)) ? { done: req.tracksDone || 0, total: req.tracksTotal || 0 } : null,
+    progress: req && (req.status === "downloading" || req.status === "waiting" || incomplete(req)) ? { done: req.tracksDone || 0, total: req.tracksTotal || 0 } : null,
     error: req?.status === "failed" || (req?.status === "done" && req.error) ? req.error : null,
     note: req?.note || null, // « déjà tous dans la bibliothèque »
+    sources: cleanSources(req?.sources), // { "FLAC · Soulseek": 8, "MP3 · YouTube": 2 }
   };
 }
 

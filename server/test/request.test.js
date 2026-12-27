@@ -342,3 +342,19 @@ test("musique : correspondance avec la bibliothèque (featuring et radio edit ou
   assert.equal(formatMusicResult({ kind: "artist", id: "x", title: "GIMS", artist: "GIMS" }, withArtist).plexArtistId, "77", "alias GIMS → Maitre Gims");
   assert.equal(formatMusicResult({ kind: "artist", id: "x", title: "GIMS", artist: "GIMS" }, withArtist).status, "none", "artiste présent : toujours demandable");
 });
+
+test("demande de musique : album confié à Lidarr en cours, sources des titres faits", () => {
+  const waiting = formatMusicResult({
+    kind: "album", id: "x", title: "Homework", artist: "Daft Punk",
+    request: { status: "waiting", tracksDone: 2, tracksTotal: 16, note: "Torrent demandé, en attente de Lidarr", sources: { "FLAC · Soulseek": 2 } },
+  }, null);
+  assert.equal(waiting.status, "processing");
+  assert.deepEqual(waiting.progress, { done: 2, total: 16 });
+  assert.deepEqual(waiting.sources, { "FLAC · Soulseek": 2 });
+  const bad = formatMusicResult({
+    kind: "album", id: "x", title: "Homework", artist: "Daft Punk",
+    request: { status: "done", tracksDone: 1, tracksTotal: 1, sources: { ["x".repeat(60)]: 1, "MP3 · YouTube": "2", "FLAC · Torrent": 1 } },
+  }, null);
+  assert.deepEqual(bad.sources, { "FLAC · Torrent": 1 }, "étiquettes trop longues et nombres invalides écartés");
+  assert.equal(formatMusicResult({ kind: "album", id: "x", title: "Homework", artist: "Daft Punk" }, null).sources, null);
+});

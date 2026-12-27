@@ -8,6 +8,7 @@ import { useProfiles } from "../context/ProfileContext";
 import { usePlaylist } from "../context/PlaylistContext";
 import { useOnline } from "../hooks/useOnline";
 import { Playlist, SpotifyPreview } from "../types";
+import { sourcesLabel } from "../utils/format";
 
 // Lien qui ressemble à une playlist Spotify (la passerelle vérifie pour de bon)
 const looksLikePlaylist = (s: string) => /playlist[/:][A-Za-z0-9]{22}/.test(s) || /^\s*[A-Za-z0-9]{22}\s*$/.test(s);
@@ -186,6 +187,7 @@ export const SpotifySyncPanel: React.FC<{ playlist: Playlist }> = ({ playlist })
   const online = useOnline();
   const [updating, setUpdating] = useState(false);
   const [showMissing, setShowMissing] = useState(false);
+  const [showSources, setShowSources] = useState(false);
   const [jobError, setJobError] = useState<string | null>(null);
   const spotify = playlist.spotify!;
   const rev = useRef(spotify.rev);
@@ -193,7 +195,17 @@ export const SpotifySyncPanel: React.FC<{ playlist: Playlist }> = ({ playlist })
 
   const counts = useMemo(() => {
     const by = (s: string) => spotify.tracks.filter((t) => t.status === s);
-    return { ok: by("ok").length, pending: by("pending").length, lost: [...by("notfound"), ...by("failed")], missing: by("missing").length };
+    const fetched = by("ok").filter((t) => t.source);
+    const sources: Record<string, number> = {};
+    for (const t of fetched) sources[t.source!] = (sources[t.source!] || 0) + 1;
+    return {
+      ok: by("ok").length,
+      pending: by("pending").length,
+      lost: [...by("notfound"), ...by("failed")],
+      missing: by("missing").length,
+      fetched,
+      sources: sourcesLabel(sources),
+    };
   }, [spotify]);
 
   // Titres en téléchargement : la passerelle range ceux arrivés ; on relit le profil quand elle a changé la playlist
@@ -263,6 +275,29 @@ export const SpotifySyncPanel: React.FC<{ playlist: Playlist }> = ({ playlist })
         <p className="mt-2 text-muted">
           Seuls les 100 premiers titres sont lus sans compte Spotify{spotify.total ? ` (la playlist en compte ${spotify.total})` : ""}.
         </p>
+      )}
+      {counts.sources && (
+        <div className="mt-2">
+          <button
+            type="button"
+            onClick={() => setShowSources((v) => !v)}
+            aria-expanded={showSources}
+            className="press inline-flex items-center gap-1 text-muted hover:text-fg font-medium text-left"
+          >
+            Téléchargés : {counts.sources}
+            {showSources ? <ChevronUp className="w-3.5 h-3.5 flex-shrink-0" /> : <ChevronDown className="w-3.5 h-3.5 flex-shrink-0" />}
+          </button>
+          {showSources && (
+            <ul className="mt-1.5 space-y-0.5 text-muted">
+              {counts.fetched.map((t) => (
+                <li key={t.sid} className="flex gap-2">
+                  <span className="truncate">{t.title} — {t.artists.join(", ")}</span>
+                  <span className="ml-auto flex-shrink-0 text-faint">{t.source}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
       {counts.lost.length > 0 && (
         <div className="mt-2">

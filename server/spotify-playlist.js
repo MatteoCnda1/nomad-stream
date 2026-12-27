@@ -132,5 +132,13 @@ export function spotifyProgress(spotify) {
     pending: count("pending"),
     notFound: count("notfound") + count("failed"),
     missing: count("missing"),
+    sources: sourceCounts(spotify.tracks),
   };
+}
+
+// Titres téléchargés par source et qualité : { "FLAC · Soulseek": 8, "MP3 · YouTube": 2 }
+function sourceCounts(tracks) {
+  const out = {};
+  for (const t of tracks) if (t.status === "ok" && t.source) out[t.source] = (out[t.source] || 0) + 1;
+  return Object.keys(out).length ? out : null;
 }

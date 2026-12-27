@@ -97,6 +97,7 @@ export function cleanSpotify(raw) {
         durationMs: num(t.durationMs) ?? null,
         status: SPOTIFY_STATUSES.has(t.status) ? t.status : "missing",
         rev: Number.isInteger(t.rev) ? t.rev : undefined,
+        source: str(t.source, 40) ?? undefined, // « FLAC · Soulseek », « MP3 · YouTube »
       })),
   });
 }

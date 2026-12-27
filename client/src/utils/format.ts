@@ -1,4 +1,4 @@
-import { MediaItem } from "../types";
+import type { MediaItem } from "../types";
 
 // Titre principal d'un élément (pour un épisode : le nom de la série)
 export function displayTitle(item: MediaItem): string {
@@ -85,4 +85,13 @@ export function avatarColor(name: string): string {
 
 export function formatDate(ts: number): string {
   return new Date(ts).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
+}
+
+// { "FLAC · Soulseek": 8, "MP3 · YouTube": 2 } → « 8 en FLAC · Soulseek, 2 en MP3 · YouTube » ;
+// un seul titre : « FLAC · Soulseek »
+export function sourcesLabel(sources?: Record<string, number> | null): string | null {
+  const entries = Object.entries(sources || {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  if (!entries.length) return null;
+  if (entries.length === 1 && entries[0][1] === 1) return entries[0][0];
+  return entries.map(([label, n]) => `${n} en ${label}`).join(", ");
 }

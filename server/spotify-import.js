@@ -135,6 +135,7 @@ export function createSpotifyImports({ userData, librarySearch, music, spotify }
         durationMs: t.durationMs,
         status: found.has(t.sid) ? "ok" : requested ? "pending" : music.enabled ? "failed" : "missing",
         rev: found.has(t.sid) ? (placedBefore.has(t.sid) ? known.get(t.sid)?.rev ?? rev : rev) : undefined,
+        source: found.has(t.sid) ? known.get(t.sid)?.source : undefined, // « FLAC · Soulseek » s'il a été téléchargé
       }));
       return {
         ...(prev || {
@@ -181,6 +182,7 @@ export function createSpotifyImports({ userData, librarySearch, music, spotify }
 
     const status = new Map();
     const arrived = new Map();
+    const source = new Map(); // source et qualité des titres téléchargés (« FLAC · Soulseek »)
     for (const t of pending) {
       const item = items.get(t.sid);
       // Titre tel que téléchargé (YouTube Music) : sa durée peut différer de celle de Spotify
@@ -189,6 +191,7 @@ export function createSpotifyImports({ userData, librarySearch, music, spotify }
       if (match) {
         arrived.set(t.sid, playlistTrack(match));
         status.set(t.sid, "ok");
+        if (item?.source) source.set(t.sid, String(item.source).slice(0, 40));
       } else if (item?.status === "notfound") status.set(t.sid, "notfound");
       else if (item?.status === "failed") status.set(t.sid, "failed");
       // Lot arrêté (YouTube bloque) ou oublié par le service : à refaire par une mise à jour
@@ -201,7 +204,9 @@ export function createSpotifyImports({ userData, librarySearch, music, spotify }
       if (!cur?.spotify || cur.spotify.id !== pl.spotify.id) return null;
       const rev = cur.spotify.rev + 1;
       const tracks = cur.spotify.tracks.map((t) =>
-        t.status === "pending" && status.has(t.sid) ? { ...t, status: status.get(t.sid), rev: status.get(t.sid) === "ok" ? rev : undefined } : t,
+        t.status === "pending" && status.has(t.sid)
+          ? { ...t, status: status.get(t.sid), rev: status.get(t.sid) === "ok" ? rev : undefined, source: source.get(t.sid) }
+          : t,
       );
       const placed = new Map([...arrived].filter(([sid]) => tracks.find((t) => t.sid === sid)?.rev === rev));
       return {
