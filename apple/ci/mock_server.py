@@ -153,8 +153,16 @@ def playlists():
     return [
         {"id": "pl_liked", "title": "Titres likés", "description": "", "createdAt": 1, "updatedAt": 1,
          "tracks": [t[i] for i in (3, 41, 77, 120, 155, 200, 230, 301, 12, 64)]},
-        {"id": "pl_1", "title": "Route des vacances", "description": "", "createdAt": 1, "updatedAt": 1,
-         "tracks": t[0:40:3]},
+        # Playlist importée de Spotify : 14 titres sur 17, 2 en téléchargement, 1 introuvable
+        {"id": "pl_1", "title": "Route des vacances", "description": "Importée de Spotify", "createdAt": 1, "updatedAt": 1,
+         "tracks": [dict(x, spotifyId=f"sp{i:020d}") for i, x in enumerate(t[0:40:3])],
+         "spotify": {"id": "37i9dQZF1DX0000000000A", "name": "Route des vacances", "owner": "Mattéo", "syncedAt": 1766840000000,
+                     "rev": 1, "truncated": False, "total": 17,
+                     "tracks": [{"sid": f"sp{i:020d}", "title": x["title"], "artists": [x.get("grandparentTitle", "")],
+                                 "durationMs": x.get("duration"), "status": "ok"} for i, x in enumerate(t[0:40:3])]
+                     + [{"sid": "sq00000000000000000001", "title": "Titre en route", "artists": ["Artiste"], "status": "pending"},
+                        {"sid": "sq00000000000000000002", "title": "Autre en route", "artists": ["Artiste"], "status": "pending"},
+                        {"sid": "sq00000000000000000003", "title": "Introuvable", "artists": ["Quelqu'un"], "status": "notfound"}]}},
         {"id": "pl_2", "title": "Soirée calme", "description": "", "createdAt": 1, "updatedAt": 1,
          "tracks": t[210:300:4]},
         {"id": "pl_3", "title": "Sport", "description": "", "createdAt": 1, "updatedAt": 1, "tracks": t[90:150:5]},

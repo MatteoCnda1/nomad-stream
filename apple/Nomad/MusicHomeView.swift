@@ -240,6 +240,7 @@ struct MusicLibraryView: View {
     @State private var artistsTotal = Int.max
     @State private var genres: [MusicGenre] = []
     @State private var creating = false
+    @State private var importingSpotify = false
     @State private var newTitle = ""
 
     var body: some View {
@@ -298,9 +299,17 @@ struct MusicLibraryView: View {
         .navigationTitle("Bibliothèque")
         .toolbar {
             if library.available {
-                ToolbarItem { Button { creating = true } label: { Label("Nouvelle playlist", systemImage: "plus") } }
+                ToolbarItem {
+                    Menu {
+                        Button("Nouvelle playlist", systemImage: "plus") { creating = true }
+                        Button("Importer depuis Spotify", systemImage: "square.and.arrow.down") { importingSpotify = true }
+                    } label: {
+                        Label("Nouvelle playlist", systemImage: "plus")
+                    }
+                }
             }
         }
+        .sheet(isPresented: $importingSpotify) { SpotifyImportSheet() }
         .alert("Nouvelle playlist", isPresented: $creating) {
             TextField("Nom", text: $newTitle)
             Button("Créer") { library.create(title: newTitle); newTitle = "" }
