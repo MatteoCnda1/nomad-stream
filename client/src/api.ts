@@ -1,4 +1,4 @@
-import { HubData, MediaItem, MediaDetail, ShowDetail, ArtistDetail, AlbumDetail, SearchResults, MusicGenre, GenreMix, RequestResult, RequestShow, RequestStatus, MusicKind, MusicRequestResult } from "./types";
+import { HubData, MediaItem, MediaDetail, ShowDetail, ArtistDetail, AlbumDetail, SearchResults, MusicGenre, GenreMix, RequestResult, RequestShow, RequestStatus, MusicKind, MusicRequestResult, Playlist, SpotifyPreview, SpotifyProgress } from "./types";
 
 const BASE_URL = "";
 
@@ -207,6 +207,32 @@ export async function sendMusicRequest(kind: MusicKind, id: string): Promise<Mus
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ kind, id }),
   });
+}
+
+// --- Import de playlists Spotify (server/spotify-import.js) ---
+
+export async function previewSpotifyPlaylist(profileId: string, url: string): Promise<SpotifyPreview> {
+  return requestJson(`${BASE_URL}/api/profiles/${profileId}/spotify/preview?url=${encodeURIComponent(url)}`);
+}
+
+// Import, ou mise à jour de la playlist déjà importée depuis ce lien
+export async function importSpotifyPlaylist(
+  profileId: string,
+  url: string,
+): Promise<{ playlist: Playlist; created: boolean; progress: SpotifyProgress; error: string | null }> {
+  return requestJson(`${BASE_URL}/api/profiles/${profileId}/spotify/import`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url }),
+  });
+}
+
+// Avancement (les titres arrivés sont rangés au passage par la passerelle)
+export async function fetchSpotifyProgress(
+  profileId: string,
+  playlistId: string,
+): Promise<{ playlist: Playlist; progress: SpotifyProgress; job: { status: string; error: string | null } | null }> {
+  return requestJson(`${BASE_URL}/api/profiles/${profileId}/playlists/${playlistId}/spotify`, { cache: "no-store" });
 }
 
 type TimelineParams = {

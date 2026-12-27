@@ -39,7 +39,7 @@ interface ProfileContextType {
   create: (name: string, color: string) => Promise<Profile>;
   update: (id: string, fields: Partial<Pick<Profile, "name" | "color" | "plex" | "seenNews">>) => Promise<void>;
   remove: (id: string) => Promise<void>;
-  refresh: () => void;
+  refresh: () => Promise<void>; // données du profil relues (changements en attente envoyés d'abord)
 }
 
 const ProfileContext = createContext<ProfileContextType | null>(null);
@@ -196,7 +196,7 @@ export function ProfileProvider({ children }: { children: React.ReactNode }) {
         create,
         update,
         remove,
-        refresh: () => void refresh(),
+        refresh,
       }}
     >
       {children}

@@ -10,6 +10,8 @@ import { LibraryHeader, LoadMore, TILE_GRID } from "../components/LibraryHeader"
 import { usePagedList } from "../hooks/usePagedList";
 import { CollectionArt, CollectionHeader } from "../components/Collection";
 import { PlaylistArt } from "../components/PlaylistArt";
+import { SpotifyGlyph, SpotifyImportModal } from "../components/SpotifyImport";
+import { useProfiles } from "../context/ProfileContext";
 import { GenreTile, usePlayGenre } from "../components/GenreMixes";
 import { MusicSection } from "../router";
 
@@ -113,6 +115,8 @@ export const MusicView: React.FC<MusicViewProps> = ({
 
   // Création rapide d'une playlist
   const [isCreatingPlaylist, setIsCreatingPlaylist] = useState(false);
+  const [isImportingSpotify, setIsImportingSpotify] = useState(false);
+  const { profileId } = useProfiles();
   const [newPlaylistTitle, setNewPlaylistTitle] = useState("");
   const [newPlaylistDesc, setNewPlaylistDesc] = useState("");
 
@@ -240,16 +244,39 @@ export const MusicView: React.FC<MusicViewProps> = ({
         />
 
         {activeTab === "playlists" && (
-          <button
-            type="button"
-            onClick={() => setIsCreatingPlaylist(true)}
-            className="press inline-flex items-center gap-2 h-10 px-4 rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-semibold shadow-md"
-          >
-            <Plus className="w-4 h-4" strokeWidth={2.2} />
-            <span>Créer une playlist</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Import : la playlist est créée par la passerelle, dans le profil */}
+            {profileId && (
+              <button
+                type="button"
+                onClick={() => setIsImportingSpotify(true)}
+                className="press inline-flex items-center gap-2 h-10 px-4 rounded-full border border-line2 hover:bg-card text-sm font-semibold"
+              >
+                <SpotifyGlyph className="w-4 h-4 text-[#1db954]" />
+                <span>Importer depuis Spotify</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsCreatingPlaylist(true)}
+              className="press inline-flex items-center gap-2 h-10 px-4 rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-semibold shadow-md"
+            >
+              <Plus className="w-4 h-4" strokeWidth={2.2} />
+              <span>Créer une playlist</span>
+            </button>
+          </div>
         )}
       </div>
+
+      {isImportingSpotify && (
+        <SpotifyImportModal
+          onClose={() => setIsImportingSpotify(false)}
+          onImported={(id) => {
+            setIsImportingSpotify(false);
+            onOpenPlaylist?.(id);
+          }}
+        />
+      )}
 
       {/* Modal Créer une playlist */}
       {isCreatingPlaylist && (
@@ -457,6 +484,7 @@ export const MusicView: React.FC<MusicViewProps> = ({
                   >
                     <PlaylistArt
                       tracks={pl.tracks}
+                      images={pl.coverArt ? [pl.coverArt] : undefined}
                       className="w-full aspect-square"
                     />
                     <div className="mt-3 text-[15px] font-semibold truncate group-hover:text-accent-text transition-colors">
