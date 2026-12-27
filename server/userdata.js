@@ -16,6 +16,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { normalize } from "./search.js";
+import { SPOTIFY_STATUSES, mergeIncoming } from "./spotify-playlist.js";
 
 export const LIMITS = { profiles: 12, playlists: 300, tracks: 3000, wishlist: 3000 };
 export const PROFILE_COLORS = ["#e5131d", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#8b5cf6", "#ec4899"];
@@ -66,7 +67,37 @@ export function cleanItem(raw) {
     partKey: str(raw.partKey) ?? null,
     partId: str(raw.partId, 40) ?? null,
     trackNumber: num(raw.trackNumber),
+    // Titre d'une playlist importée de Spotify (spotify-playlist.js) ; absent : ajouté dans Nomad
+    spotifyId: typeof raw.spotifyId === "string" && /^[A-Za-z0-9]{22}$/.test(raw.spotifyId) ? raw.spotifyId : undefined,
     unavailable: raw.unavailable === true ? true : undefined,
+  });
+}
+
+// Lien d'une playlist importée de Spotify (voir spotify-playlist.js)
+const SPOTIFY_ID = /^[A-Za-z0-9]{22}$/;
+export function cleanSpotify(raw) {
+  if (!raw || typeof raw !== "object" || !SPOTIFY_ID.test(raw.id)) return undefined;
+  const seen = new Set();
+  return compact({
+    id: raw.id,
+    name: str(raw.name, 120) ?? "",
+    owner: str(raw.owner, 120) ?? "",
+    cover: str(raw.cover) ?? null,
+    total: num(raw.total) ?? null,
+    truncated: raw.truncated === true,
+    syncedAt: num(raw.syncedAt) ?? 0,
+    rev: Number.isInteger(raw.rev) && raw.rev >= 0 ? raw.rev : 0,
+    tracks: (Array.isArray(raw.tracks) ? raw.tracks : [])
+      .filter((t) => t && SPOTIFY_ID.test(t.sid) && !seen.has(t.sid) && seen.add(t.sid))
+      .slice(0, 500)
+      .map((t) => compact({
+        sid: t.sid,
+        title: str(t.title, 200) ?? "",
+        artists: strs(t.artists).slice(0, 5),
+        durationMs: num(t.durationMs) ?? null,
+        status: SPOTIFY_STATUSES.has(t.status) ? t.status : "missing",
+        rev: Number.isInteger(t.rev) ? t.rev : undefined,
+      })),
   });
 }
 
@@ -84,6 +115,7 @@ export function cleanPlaylist(raw) {
       .map(cleanItem)
       .filter((t) => t && t.type === "track"),
     coverArt: str(raw.coverArt) ?? undefined,
+    spotify: cleanSpotify(raw.spotify),
   });
 }
 
@@ -416,10 +448,26 @@ export function createUserData({ dir }) {
     upsertPlaylist: (id, playlist) =>
       mutate(id, (doc) => {
         const i = doc.playlists.findIndex((p) => p.id === playlist.id);
-        if (i >= 0) doc.playlists[i] = playlist;
+        // Playlist importée de Spotify : origine des titres et lien gardés (voir mergeIncoming)
+        if (i >= 0) playlist = doc.playlists[i] = mergeIncoming(doc.playlists[i], playlist);
         else if (doc.playlists.length >= LIMITS.playlists) throw Object.assign(new Error("Trop de playlists"), { status: 409 });
         else doc.playlists.unshift(playlist);
         return playlist;
+      }),
+
+    // Changement fait par la passerelle (import Spotify) sur la version enregistrée la plus
+    // récente : `fn(playlists)` renvoie la playlist nouvelle ou modifiée (remplace celle de même
+    // id, sinon ajoutée en tête), ou null pour ne rien changer. Synchrone : rien ne s'intercale.
+    changePlaylist: (id, fn) =>
+      mutate(id, (doc) => {
+        const next = fn(doc.playlists);
+        if (!next) return null;
+        const clean = cleanPlaylist(next);
+        const i = doc.playlists.findIndex((p) => p.id === clean.id);
+        if (i >= 0) doc.playlists[i] = clean;
+        else if (doc.playlists.length >= LIMITS.playlists) throw Object.assign(new Error("Trop de playlists"), { status: 409 });
+        else doc.playlists.unshift(clean);
+        return clean;
       }),
 
     deletePlaylist: (id, playlistId) =>

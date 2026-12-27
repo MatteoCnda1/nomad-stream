@@ -22,6 +22,9 @@ import { radioRoutes } from "./routes/radio.js";
 import { genreRoutes } from "./routes/genres.js";
 import { profileRoutes } from "./routes/profiles.js";
 import { requestRoutes } from "./routes/request.js";
+import { spotifyRoutes } from "./routes/spotify.js";
+import { createSpotify } from "./spotify.js";
+import { createSpotifyImports } from "./spotify-import.js";
 import { createSeerr } from "./seerr.js";
 import { createMusicRequests } from "./music-requests.js";
 import { createUserData } from "./userdata.js";
@@ -140,14 +143,32 @@ app.use(genreRoutes({
 app.use(profileRoutes({ userData, librarySearch }));
 // Demandes de films et séries absents de Plex, par Seerr (clé d'API gardée ici, jamais envoyée
 // au navigateur). Sans SEERR_URL et SEERR_API_KEY, la page « Demander » est masquée.
+// Albums, singles et titres : service du LXC 103 (services/music-request)
+const music = createMusicRequests({ url: process.env.MUSIC_REQUEST_URL, token: process.env.MUSIC_REQUEST_TOKEN });
 app.use(requestRoutes({
   seerr: createSeerr({ url: process.env.SEERR_URL, apiKey: process.env.SEERR_API_KEY }),
-  // Albums, singles et titres : service du LXC 103 (services/music-request)
-  music: createMusicRequests({ url: process.env.MUSIC_REQUEST_URL, token: process.env.MUSIC_REQUEST_TOKEN }),
+  music,
   librarySearch,
   cache: createMemoryCache({ maxEntries: 200 }),
   imageBase: process.env.TMDB_IMAGE_URL || "https://image.tmdb.org",
 }));
+// Playlists Spotify importées dans un profil : page d'intégration publique de Spotify (pas
+// d'API ni de compte), titres manquants téléchargés par le service de musique.
+// SPOTIFY_URL : autre adresse que open.spotify.com (tests)
+const spotifyImports = createSpotifyImports({
+  userData,
+  librarySearch,
+  music,
+  spotify: createSpotify({
+    baseUrl: process.env.SPOTIFY_URL || "https://open.spotify.com",
+    // Playlist lue gardée 2 min (aperçu puis import : une seule lecture) ; SPOTIFY_CACHE_S la change
+    ttlMs: process.env.SPOTIFY_CACHE_S !== undefined ? Number(process.env.SPOTIFY_CACHE_S) * 1000 : undefined,
+  }),
+});
+app.use(spotifyRoutes({ userData, imports: spotifyImports }));
+// Titres téléchargés rangés dans leur playlist même quand personne ne la regarde
+const SPOTIFY_SWEEP_MS = (Number(process.env.NOMAD_SPOTIFY_SWEEP_MIN) || 5) * 60 * 1000;
+setInterval(() => spotifyImports.sweep().catch((e) => console.warn("Import Spotify :", e.message)), SPOTIFY_SWEEP_MS).unref();
 app.use(streamRoutes({ plex }));
 app.use(imageRoutes({
   plex,

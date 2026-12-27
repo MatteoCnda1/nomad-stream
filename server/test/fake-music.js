@@ -41,11 +41,25 @@ export async function startFakeMusic() {
       const results = q.includes("daft") ? RESULTS : [];
       return send(200, { results: results.map((r) => ({ ...r, request: jobs.get(keyOf(r.kind, r.id)) || null })) });
     }
+    const one = /^\/requests\/([a-z]+)\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
+    if (one) {
+      const job = jobs.get(`${one[1]}:${one[2]}`);
+      return job ? send(200, job) : send(404, { error: "Demande inconnue" });
+    }
     if (url.pathname === "/requests" && req.method === "POST") {
       let raw = "";
       for await (const chunk of req) raw += chunk;
       const body = JSON.parse(raw);
       posted.push(body);
+      // Lot de titres (import d'une playlist) : chaque titre attend, les tests changent son état
+      if (body.kind === "tracks") {
+        const job = {
+          kind: "tracks", id: body.id, title: body.title, artist: null, status: "queued", tracksDone: 0,
+          tracksTotal: body.tracks.length, error: null, items: body.tracks.map((t) => ({ ref: t.ref, status: "queued" })),
+        };
+        jobs.set(`tracks:${body.id}`, job);
+        return send(201, job);
+      }
       const key = keyOf(body.kind, body.id);
       const existing = jobs.get(key);
       const partial = existing?.status === "done" && existing.tracksDone < existing.tracksTotal;
@@ -60,6 +74,14 @@ export async function startFakeMusic() {
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     posted,
+    // État d'un titre d'un lot : { status: "done", got: { title, artist, album } }, « notfound »…
+    setItem: (lot, ref, fields) => {
+      const job = jobs.get(`tracks:${lot}`);
+      Object.assign(job.items.find((i) => i.ref === ref), fields);
+      job.tracksDone = job.items.filter((i) => i.status === "done" || i.status === "present").length;
+    },
+    lot: (id) => jobs.get(`tracks:${id}`),
+    forget: (key) => jobs.delete(key),
     close: () => {
       server.closeAllConnections();
       server.close();
