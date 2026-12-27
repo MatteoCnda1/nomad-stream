@@ -296,6 +296,8 @@ final class VideoSession {
             Task { @MainActor in
                 guard let self else { return }
                 self.tracker.controlStatus(player.timeControlStatus, waitingReason: player.reasonForWaitingToPlay)
+                // iPhone et Mac : la barre du haut du lecteur suit la lecture (en attente de données, on ne change rien)
+                if player.timeControlStatus != .waitingToPlayAtSpecifiedRate { self.isPlaying = player.timeControlStatus == .playing }
             }
         }
         let report = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
@@ -324,7 +326,11 @@ final class VideoSession {
         Task { await TimelineReporter.report(t) }
     }
 
+    /// En lecture (pas en pause ni en chargement) : la barre du haut du lecteur se cache alors.
+    private(set) var isPlaying = false
+
     func playStateChanged(playing: Bool) {
+        isPlaying = playing
         sendTimeline(playing ? "playing" : "paused")
     }
 

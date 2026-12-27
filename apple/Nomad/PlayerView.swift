@@ -21,7 +21,10 @@ struct PlayerScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(PlayerPresenter.self) private var presenter
     @State private var session: VideoSession
+    /// Barre du haut (fermer, titre, pistes) : cachée 3,5 s après le dernier geste pendant la
+    /// lecture, comme les commandes système et le lecteur web ; toujours là en pause ou en erreur.
     @State private var showControls = true
+    @State private var hideTask: Task<Void, Never>?
     @AppStorage("player.stats") private var showStats = false
 
     init(request: PlayRequest) {
@@ -32,7 +35,7 @@ struct PlayerScreen: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            SystemPlayer(session: session)
+            SystemPlayer(session: session, onInteraction: revealControls)
                 .ignoresSafeArea()
 
             if let status = session.status {
@@ -59,6 +62,9 @@ struct PlayerScreen: View {
 
             VStack {
                 topBar
+                    .opacity(chromeVisible ? 1 : 0)
+                    .allowsHitTesting(chromeVisible)
+                    .animation(.easeInOut(duration: 0.3), value: chromeVisible)
                 if showStats {
                     PlaybackStatsPanel(session: session)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -72,16 +78,36 @@ struct PlayerScreen: View {
             .padding()
         }
         .task { await session.start() }
+        .onChange(of: session.isPlaying) { _, playing in
+            if playing { revealControls() } else { hideTask?.cancel(); showControls = true }
+        }
+        #if os(macOS)
+        .onContinuousHover { _ in revealControls() }
+        #endif
         .onAppear {
             session.onNext = { next in
                 session.close()
                 presenter.play(next)
             }
         }
-        .onDisappear { session.close() }
+        .onDisappear { hideTask?.cancel(); session.close() }
         #if os(macOS)
         .frame(minWidth: 800, minHeight: 480)
         #endif
+    }
+
+    private var chromeVisible: Bool {
+        showControls || !session.isPlaying || session.error != nil || session.status != nil
+    }
+
+    private func revealControls() {
+        showControls = true
+        hideTask?.cancel()
+        hideTask = Task {
+            try? await Task.sleep(for: .seconds(3.5))
+            guard !Task.isCancelled, session.isPlaying else { return }
+            showControls = false
+        }
     }
 
     private var topBar: some View {
@@ -161,8 +187,9 @@ struct PlayerScreen: View {
 /// Lecteur système : commandes natives, image dans l'image, AirPlay, Now Playing.
 struct SystemPlayer: UIViewControllerRepresentable {
     let session: VideoSession
+    var onInteraction: () -> Void = {}
 
-    func makeCoordinator() -> Coordinator { Coordinator(session: session) }
+    func makeCoordinator() -> Coordinator { Coordinator(session: session, onInteraction: onInteraction) }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let vc = AVPlayerViewController()
@@ -173,16 +200,30 @@ struct SystemPlayer: UIViewControllerRepresentable {
         vc.entersFullScreenWhenPlaybackBegins = false
         vc.delegate = context.coordinator
         context.coordinator.observe()
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        vc.view.addGestureRecognizer(tap)
         return vc
     }
 
-    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {}
+    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {
+        context.coordinator.onInteraction = onInteraction
+    }
 
-    final class Coordinator: NSObject, AVPlayerViewControllerDelegate {
+    final class Coordinator: NSObject, AVPlayerViewControllerDelegate, UIGestureRecognizerDelegate {
         let session: VideoSession
+        var onInteraction: () -> Void
         private var rate: NSKeyValueObservation?
 
-        init(session: VideoSession) { self.session = session }
+        init(session: VideoSession, onInteraction: @escaping () -> Void) {
+            self.session = session
+            self.onInteraction = onInteraction
+        }
+
+        @MainActor @objc func tapped() { onInteraction() }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
         @MainActor func observe() {
             let session = self.session
@@ -203,6 +244,7 @@ struct SystemPlayer: UIViewControllerRepresentable {
 #else
 struct SystemPlayer: NSViewRepresentable {
     let session: VideoSession
+    var onInteraction: () -> Void = {}
 
     func makeNSView(context: Context) -> AVPlayerView {
         let view = AVPlayerView()
