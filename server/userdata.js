@@ -104,6 +104,11 @@ export function cleanProfileFields(raw, { partial = false } = {}) {
     if (typeof raw.plex !== "boolean") return { error: "Valeur invalide pour plex" };
     out.plex = raw.plex;
   }
+  // Langue préférée (#tele-android) : audio dans cette langue s'il existe, sinon sous-titres dans cette langue
+  if (raw?.lang !== undefined) {
+    if (raw.lang !== null && (typeof raw.lang !== "string" || !/^[a-z]{2}$/.test(raw.lang))) return { error: "Langue invalide" };
+    out.lang = raw.lang;
+  }
   if (raw?.color !== undefined) {
     if (typeof raw.color !== "string" || !/^#[0-9a-f]{6}$/i.test(raw.color)) return { error: "Couleur invalide" };
     out.color = raw.color.toLowerCase();
