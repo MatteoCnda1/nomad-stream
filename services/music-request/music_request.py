@@ -2,25 +2,36 @@
 """Demandes de musique de Nomad (page « Demander », onglet Musique). Tourne dans le LXC 103.
 
 Recherche sur YouTube Music (artistes, albums, singles, EP et titres) et téléchargement à la
-demande : MP3 320k par yt-dlp, tags et pochette posés avec mutagen, comme goofy_grab.py et
-ytm_top_nas2.py. Ce qu'on demande :
+demande, de plusieurs sources (sources.py) ; tags et pochette posés avec mutagen, en MP3 comme en
+FLAC. Ce qu'on demande :
   - un album (single, EP) : l'album entier ;
   - un titre : ce titre seul, rangé dans le dossier de son album avec son numéro de piste ;
   - un artiste : ses ARTIST_TOP (20) titres les plus écoutés qui manquent à la bibliothèque (ceux
     que Plex connaît déjà pour cet artiste, et les fichiers déjà dans son dossier, sont sautés) ;
   - un lot de titres (kind « tracks ») : une liste {ref, title, artists, durationMs} venue d'ailleurs
-    (playlist Spotify importée dans Nomad). Chaque titre est cherché sur YouTube Music par titre,
-    artistes et durée, une recherche toutes les SEARCH_PAUSE secondes ; ceux qui ne ressemblent
-    à aucun résultat sont « introuvables ». Chaque titre a son état (items) : Nomad le suit.
-Rangement : <MUSIC_ROOT>/<Artiste>/<Album>/<NN> - <Titre>.mp3 (MUSIC_ROOT = /nas2/Music, qui fait
-partie de la bibliothèque Musique de Plex), puis analyse Plex des seuls dossiers ajoutés.
+    (playlist Spotify importée dans Nomad), décrite par YouTube Music (titre officiel, album,
+    durée) ; ceux qu'aucune source n'a sont « introuvables ». Chaque titre a son état (items).
+
+Sources, dans l'ordre (chaque titre fait garde la sienne : « FLAC · Soulseek », « MP3 · YouTube ») :
+  - un titre : Soulseek (slskd du LXC 103) en FLAC, sinon en MP3 de 256k au moins ; le fichier doit
+    porter le titre et l'artiste (nom ou dossier), durer ±3 s, et n'être ni live, ni remix, ni
+    instrumental, ni accéléré… sauf si c'est ce qui est demandé. Recherche de 20 s, 3 personnes
+    essayées au plus, SLSK_TIMEOUT par téléchargement. Sinon YouTube Music : résultat « song »
+    officiel, durée vérifiée, mêmes variantes écartées ; MP3 320k par yt-dlp ;
+  - un album (single, EP) : un dossier Soulseek complet (FLAC d'abord) ; sinon, pour un album
+    (kind « album » seulement : c411 compte le ratio), Lidarr par torrent : ajout ciblé de
+    l'artiste (sans surveiller ses autres albums) et de cet album, recherche, import, attendu
+    LIDARR_WAIT au plus ; sinon titre par titre comme ci-dessus. Un album incomplet est complété
+    titre par titre par les autres sources.
+Les fichiers Soulseek quittent le dossier de téléchargement de slskd une fois rangés.
+Rangement : <MUSIC_ROOT>/<Artiste>/<Album>/<NN> - <Titre>.<mp3|flac> (MUSIC_ROOT = /nas2/Music,
+qui fait partie de la bibliothèque Musique de Plex), puis analyse Plex des seuls dossiers ajoutés.
 <Artiste> (et l'« artiste de l'album », TPE2) est le nom que Plex connaît déjà, sinon Plex crée un
 doublon : « GIMS » sur YouTube Music est « Maitre Gims » dans Plex (ALIASES, comme plex_name() de
 ranger_top_ytm.py, puis comparaison sans casse, accents ni ponctuation).
 
 Pourquoi pas Spotify ni spotDL : l'API de Spotify répond 403 (« Active premium subscription
-required for the owner of the app ») depuis début décembre 2026. Pourquoi pas Lidarr : en pause,
-peu de singles en torrent, et l'import échoue sur les sorties françaises.
+required for the owner of the app ») depuis début décembre 2026.
 
 Une seule demande téléchargée à la fois, dans l'ordre d'arrivée ; une relance reprend là où elle
 s'était arrêtée (titres déjà présents sautés). État des demandes : MUSIC_REQUEST_STATE (JSON).
@@ -56,6 +67,8 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from sources import AUDIO, Lidarr, Soulseek, ext_of, pick_files, pick_folder, read_key, simple_title, variants
+
 ALBUM_ID = re.compile(r"^MPREb_[A-Za-z0-9_-]{5,40}$")
 VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 ARTIST_ID = re.compile(r"^UC[A-Za-z0-9_-]{22}$")
@@ -67,6 +80,9 @@ LOT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 REF = re.compile(r"^[A-Za-z0-9:_-]{1,64}$")
 MAX_LOT = 300
 SEARCH_PAUSE = 3.0  # secondes entre deux recherches d'un lot (rythme lent, YouTube bloque les rafales)
+SLSK_TIMEOUT = 300  # délai maximum d'un téléchargement Soulseek (secondes, par titre)
+LIDARR_WAIT = 6 * 3600  # attente maximum d'un torrent par Lidarr avant de compléter avec les autres sources
+LIDARR_POLL = 300  # état de Lidarr relu toutes les 5 minutes
 RETRY_WAITS = (20, 60)  # secondes avant le 2e et le 3e essai d'un titre
 MAX_LISTED = 100
 # Noms YouTube Music → noms Plex que la comparaison simple ne trouve pas
@@ -110,6 +126,14 @@ def cover_url(thumbnails, size=544):
 
 def artists_of(item):
     return [a.get("name") for a in item.get("artists") or [] if a.get("name")]
+
+
+def seconds(t):
+    """Durée d'un titre de YouTube Music en secondes (duration_seconds, ou « 3:45 »)."""
+    if isinstance(t.get("duration_seconds"), (int, float)):
+        return t["duration_seconds"]
+    m = re.match(r"^(?:(\d+):)?(\d+):(\d\d)$", str(t.get("duration") or t.get("length") or ""))
+    return (int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))) if m else None
 
 
 def request_key(kind, id_):
@@ -165,7 +189,7 @@ class Store:
                 self.jobs = json.load(f)
         except FileNotFoundError:
             self.jobs = {}
-        # Arrêt pendant un téléchargement : la demande repart
+        # Arrêt pendant un téléchargement : la demande repart (un album confié à Lidarr reste en attente)
         for job in self.jobs.values():
             if job["status"] == "downloading":
                 job["status"] = "queued"
@@ -200,6 +224,10 @@ class Store:
             queued = [j for j in self.jobs.values() if j["status"] == "queued"]
             return dict(min(queued, key=lambda j: j["created"])) if queued else None
 
+    def waiting(self):
+        with self.lock:
+            return [dict(j) for j in self.jobs.values() if j["status"] == "waiting"]
+
     def recent(self):
         with self.lock:
             return sorted((dict(j) for j in self.jobs.values()), key=lambda j: -j["created"])[:MAX_LISTED]
@@ -211,8 +239,15 @@ def public(job, items=False):
         return None
     keep = ("kind", "id", "title", "artist", "status", "error", "note", "tracksDone", "tracksTotal", "created", "updated")
     out = {k: job.get(k) for k in keep}
-    if items and job.get("kind") == LOT:
-        out["items"] = [{k: i.get(k) for k in ("ref", "status", "got") if i.get(k) is not None} for i in job.get("items") or []]
+    # Source et qualité des titres faits : {« FLAC · Soulseek » : 8, « MP3 · YouTube » : 2}
+    sources = {}
+    for i in job.get("items") or []:
+        if i.get("source") and i.get("status") == "done":
+            sources[i["source"]] = sources.get(i["source"], 0) + 1
+    out["sources"] = sources or None
+    if items and job.get("items"):
+        out["items"] = [{k: i.get(k) for k in ("ref", "title", "status", "got", "source") if i.get(k) is not None}
+                        for i in job.get("items") or []]
     return out
 
 
@@ -267,7 +302,8 @@ class PlexLibrary:
 
 class MusicService:
     def __init__(self, ytm, store, root, download, write, refresh, library=None, pause=2.0, retry_waits=RETRY_WAITS,
-                 search_pause=SEARCH_PAUSE):
+                 search_pause=SEARCH_PAUSE, slsk=None, lidarr=None, discard=None, work="/var/tmp/music-request",
+                 slsk_timeout=SLSK_TIMEOUT, lidarr_wait=LIDARR_WAIT, lidarr_poll=LIDARR_POLL):
         self.ytm = ytm  # ytmusicapi.YTMusic (ou un faux, en test)
         self.store = store
         self.root = root
@@ -278,6 +314,13 @@ class MusicService:
         self.pause = pause
         self.retry_waits = retry_waits
         self.search_pause = search_pause
+        self.slsk = slsk  # sources.Soulseek (ou un faux) ; None : pas de Soulseek
+        self.lidarr = lidarr  # sources.Lidarr (ou un faux) ; None : pas de torrents
+        self.discard = discard or (lambda path: os.remove(path))  # efface un fichier reçu de Soulseek
+        self.work = work
+        self.slsk_timeout = slsk_timeout
+        self.lidarr_wait = lidarr_wait
+        self.lidarr_poll = lidarr_poll
         self.wake = threading.Event()
 
     # --- recherche ---
@@ -376,36 +419,106 @@ class MusicService:
     def listing(self):
         return [public(j) for j in self.store.recent()]
 
-    # --- lot de titres ---
+    # --- bonne version sur YouTube Music ---
     def find_song(self, it):
-        """Meilleur résultat de YouTube Music pour un titre d'un lot, ou None : même titre (sans
-        « feat. » ni « radio edit »), un artiste en commun, durée proche ; une version (remix,
-        live) ne remplace jamais l'original, ni l'inverse."""
+        """Meilleur résultat de YouTube Music pour un titre, ou None : résultat de type « song »
+        (titre officiel, pas un clip), même titre (sans « feat. » ni « radio edit »), un artiste en
+        commun (obligatoire), durée proche (plus de 15 s d'écart : écarté) ; aucune variante (live, remix,
+        accéléré, reprise…) que le titre demandé n'a pas."""
         artists = {norm(ALIASES.get(norm(a), a)) for a in it["artists"]} | {norm(a) for a in it["artists"]}
         artists.discard("")
         want = base_title(it["title"])
-        version = is_version(it["title"])
+        asked = variants(it["title"])
+        duration = it.get("duration") or (it["durationMs"] / 1000 if it.get("durationMs") else None)
         q = f"{it['title']} {' '.join(it['artists'][:2])}".strip()
         best, best_score = None, 0
         for r in (self.ytm.search(q, filter="songs", limit=5) or [])[:5]:
             if r.get("resultType") != "song" or not VIDEO_ID.match(r.get("videoId") or "") or not r.get("title"):
                 continue
-            if is_version(r["title"]) != version:
+            if is_version(r["title"]) != is_version(it["title"]) or variants(r["title"]) != asked:
                 continue
             got = base_title(r["title"])
             title_score = 2 if got == want else 1 if want and got and (want in got or got in want) else 0
             names = {norm(ALIASES.get(norm(a), a)) for a in artists_of(r)} | {norm(a) for a in artists_of(r)}
             artist_score = 2 if artists & names else 0
             duration_score = 0
-            if it.get("durationMs") and isinstance(r.get("duration_seconds"), (int, float)):
-                delta = abs(r["duration_seconds"] - it["durationMs"] / 1000)
-                duration_score = 2 if delta <= 3 else 1 if delta <= 10 else -2 if delta > 30 else 0
+            if duration and isinstance(r.get("duration_seconds"), (int, float)):
+                delta = abs(r["duration_seconds"] - duration)
+                if delta > 15:
+                    continue
+                duration_score = 2 if delta <= 3 else 1
             score = title_score + artist_score + duration_score
-            # Titre exact et artiste en commun, ou titre ressemblant confirmé par l'artiste et la durée
-            if title_score and score >= 4 and score > best_score:
+            # Toujours un artiste en commun (un titre exact de même durée mis en ligne par un autre
+            # compte est un repost) : titre exact, ou ressemblant et confirmé par la durée
+            if title_score and artist_score and score >= 4 and score > best_score:
                 best, best_score = r, score
         return best
 
+    # --- obtenir un titre : Soulseek, puis YouTube Music ---
+    def from_soulseek(self, it):
+        """(fichier local, extension, étiquette) depuis Soulseek, ou None."""
+        if not self.slsk:
+            return None
+        artist = (it.get("artists") or [""])[0]
+        try:
+            responses = self.slsk.search(f"{artist} {simple_title(it['title'])}".strip())
+        except Exception as e:
+            log("  Soulseek : recherche impossible :", str(e)[-160:])
+            return None
+        for c in pick_files(responses, it["title"], it.get("artists") or [], it.get("duration")):
+            try:
+                got = self.slsk.download(c["username"], [c["file"]], self.slsk_timeout)
+            except Exception as e:
+                log("  Soulseek : téléchargement impossible :", str(e)[-160:])
+                continue
+            local = got.get(c["file"]["filename"])
+            if local:
+                return self.take(local), ext_of(local), f"{c['quality'].split()[0]} · Soulseek"
+            log("  Soulseek : rien reçu de", c["username"][:3] + "…")
+        return None
+
+    def from_youtube(self, it):
+        video = it.get("video_id")
+        # Pas d'identifiant, ou un clip (« OMV ») plutôt que le titre officiel : le titre est cherché
+        if not video or it.get("video_type") not in (None, "MUSIC_VIDEO_TYPE_ATV"):
+            found = self.find_song(it)
+            if found:
+                video = found["videoId"]
+        if not video:
+            return None
+        return self.fetch(video), "mp3", "MP3 · YouTube"
+
+    def obtain(self, it):
+        """Fichier d'un titre (dans le dossier de travail, à étiqueter) : (chemin, extension,
+        source). Lève LookupError si aucune source ne l'a ; une erreur YouTube remonte telle quelle."""
+        for source in (self.from_soulseek, self.from_youtube):
+            got = source(it)
+            if got:
+                return got
+        raise LookupError("introuvable")
+
+    def take(self, path):
+        """Fichier reçu de Soulseek : copié dans le dossier de travail (local, modifiable), l'original
+        quitte le dossier de téléchargement."""
+        os.makedirs(self.work, exist_ok=True)
+        local = os.path.join(self.work, f"slsk-{time.time_ns()}{os.path.splitext(path)[1].lower()}")
+        shutil.copyfile(path, local)
+        self.discard(path)
+        return local
+
+    def store_file(self, src, folder, name, it, artist, images, origin=""):
+        """Étiquette (titre, artistes, artiste de l'album = nom Plex, pochette) puis range le fichier."""
+        if it.get("cover") not in images:
+            images[it.get("cover")] = fetch_cover(it.get("cover"))
+        tag(src, title=it["title"], artists=" & ".join((it.get("artists") or [artist])[:3]), album_artist=artist,
+            album=it.get("album") or "Singles", number=it.get("number"), total=it.get("total"), year=it.get("year"),
+            image=images[it.get("cover")], source=it.get("video_id") if "YouTube" in origin or not origin else origin)
+        dest = os.path.join(folder, f"{name}.{ext_of(src)}")
+        self.write(src, dest)
+        os.remove(src)
+        return dest
+
+    # --- lot de titres ---
     def run_lot(self, job):
         key = job["key"]
         items = [dict(i) for i in job.get("items") or []]
@@ -421,34 +534,36 @@ class MusicService:
                 log("  recherche impossible", it["title"], "|", str(e)[-200:])
                 if BLOCKED.search(str(e)):
                     return self.stop_lot(key, items, done)
-                it["status"] = "failed"
-                self.store.update(key, items=items)
-                continue
+                found = None
             finally:
                 time.sleep(self.search_pause)
-            if not found:
+            if not found and not self.slsk:
                 it["status"] = "notfound"
                 self.store.update(key, items=items)
                 continue
-            arts = artists_of(found) or it["artists"] or ["Inconnu"]
+            # Métadonnées de YouTube Music quand il a le titre (album, pochette, durée officielle)
+            arts = (artists_of(found) if found else []) or it["artists"] or ["Inconnu"]
+            track = {
+                "title": found["title"] if found else it["title"], "artists": arts,
+                "album": ((found or {}).get("album") or {}).get("name") or "Singles",
+                "duration": (it["durationMs"] / 1000 if it.get("durationMs") else None) or (found or {}).get("duration_seconds"),
+                "video_id": found["videoId"] if found else None, "video_type": None,
+                "cover": cover_url(found.get("thumbnails")) if found else None, "number": None, "total": None, "year": None,
+            }
             artist = self.library.artist_name(arts[0])
             artist_dir = os.path.join(self.root, safe(artist))
-            album = (found.get("album") or {}).get("name") or "Singles"
-            folder = os.path.join(artist_dir, safe(album))
-            got = {"title": found["title"], "artist": artist, "album": album}
-            if base_title(found["title"]) in {base_title(t) for t in self.present(artist_dir)} | self.library.titles(arts[0]):
+            folder = os.path.join(artist_dir, safe(track["album"]))
+            got = {"title": track["title"], "artist": artist, "album": track["album"]}
+            if base_title(track["title"]) in {base_title(t) for t in self.present(artist_dir)} | self.library.titles(arts[0]):
                 it.update(status="present", got=got)
             else:
-                dest = os.path.join(folder, f"{safe(found['title'])}.mp3")
                 try:
-                    mp3 = self.fetch(found["videoId"])
-                    cover = cover_url(found.get("thumbnails"))
-                    if cover not in images:
-                        images[cover] = fetch_cover(cover)
-                    tag(mp3, title=found["title"], artists=" & ".join(arts[:3]), album_artist=artist, album=album,
-                        number=None, total=None, year=None, image=images[cover], source=found["videoId"])
-                    self.write(mp3, dest)
-                    os.remove(mp3)
+                    path, _, source = self.obtain(track)
+                    self.store_file(path, folder, safe(track["title"]), track, artist, images, source)
+                except LookupError:
+                    it["status"] = "notfound"
+                    self.store.update(key, items=items)
+                    continue
                 except Exception as e:
                     log("  échec", it["title"], "|", str(e)[-200:])
                     if BLOCKED.search(str(e)):
@@ -460,15 +575,15 @@ class MusicService:
                 # Plex le voit, sans attendre la fin du lot
                 self.refresh(folder)
                 time.sleep(self.pause)
-                it.update(status="done", got=got)
+                it.update(status="done", got=got, source=source)
             done += 1
             self.store.update(key, items=items, tracksDone=done)
         missing = sum(1 for i in items if i["status"] == "notfound")
         failed = sum(1 for i in items if i["status"] == "failed")
         log("lot fini :", key, f"{done}/{len(items)}", f"{missing} introuvable(s)", f"{failed} en échec")
-        parts = [f"{missing} introuvable(s) sur YouTube Music" if missing else "", f"{failed} en échec" if failed else ""]
+        parts_ = [f"{missing} introuvable(s)" if missing else "", f"{failed} en échec" if failed else ""]
         job = self.store.update(key, status="done" if done or not failed else "failed", tracksDone=done,
-                                error=", ".join(p for p in parts if p) or None)
+                                error=", ".join(p for p in parts_ if p) or None)
         return self.next_lot(key) or job
 
     def stop_lot(self, key, items, done):
@@ -493,11 +608,12 @@ class MusicService:
 
     # --- téléchargement ---
     def plan(self, job):
-        """(titre de la demande, artiste, [titres]) ; titre : {number, total, video_id, title,
-        artists, album, year, cover}. L'artiste est le nom de YouTube Music (pas encore celui de Plex)."""
-        def item(number, video_id, title, artists, album, year, cover, total=None):
-            return {"number": number, "total": total, "video_id": video_id, "title": title, "artists": artists,
-                    "album": album or "Singles", "year": year, "cover": cover}
+        """(titre de la demande, artiste, [titres]) ; titre : {number, total, video_id, video_type,
+        title, artists, album, year, cover, duration}. L'artiste est le nom de YouTube Music."""
+        def item(number, t, title, artists, album, year, cover, total=None):
+            return {"number": number, "total": total, "video_id": t.get("videoId"), "video_type": t.get("videoType"),
+                    "title": title, "artists": artists, "album": album or "Singles", "year": year, "cover": cover,
+                    "duration": seconds(t)}
 
         if job["kind"] == "artist":
             a = self.ytm.get_artist(job["id"])
@@ -510,7 +626,7 @@ class MusicService:
                 except Exception as e:
                     log("  liste des titres de l'artiste illisible :", e)
             items = [
-                item(None, t["videoId"], t.get("title"), artists_of(t) or [name], (t.get("album") or {}).get("name"), None,
+                item(None, t, t.get("title"), artists_of(t) or [name], (t.get("album") or {}).get("name"), None,
                      cover_url(t.get("thumbnails")))
                 for t in songs
                 if t.get("videoId") and t.get("title") and t.get("isAvailable", True) is not False
@@ -525,17 +641,17 @@ class MusicService:
                     if t.get("videoId") == job["id"] or norm(t.get("title")) == norm(w.get("title")):
                         arts = artists_of(a) or ["Inconnu"]
                         title = t.get("title") or w.get("title")
-                        return title, arts[0], [item(t.get("trackNumber") or n, job["id"], title, artists_of(t) or arts,
+                        return title, arts[0], [item(t.get("trackNumber") or n, dict(t, videoId=job["id"]), title, artists_of(t) or arts,
                                                      a.get("title") or album.get("name"), a.get("year"), cover_url(a.get("thumbnails")))]
             arts = artists_of(w) or ["Inconnu"]
-            return w.get("title"), arts[0], [item(None, job["id"], w.get("title"), arts, album.get("name"), w.get("year"),
+            return w.get("title"), arts[0], [item(None, dict(w, videoId=job["id"]), w.get("title"), arts, album.get("name"), w.get("year"),
                                                   cover_url(w.get("thumbnail")))]
         a = self.ytm.get_album(job["id"])
         arts = artists_of(a) or ["Inconnu"]
         tracks = [t for t in a.get("tracks") or [] if t.get("videoId") and t.get("isAvailable", True) is not False]
         cover = cover_url(a.get("thumbnails"))
         return a.get("title"), arts[0], [
-            item(t.get("trackNumber") or n, t["videoId"], t.get("title"), artists_of(t) or arts, a.get("title"), a.get("year"),
+            item(t.get("trackNumber") or n, t, t.get("title"), artists_of(t) or arts, a.get("title"), a.get("year"),
                  cover, total=len(tracks))
             for n, t in enumerate(tracks, 1)
         ]
@@ -558,6 +674,86 @@ class MusicService:
                 if BLOCKED.search(str(e)) or not TRANSIENT.search(str(e)) or attempt == len(self.retry_waits):
                     raise
                 log(f"  essai {attempt + 1} raté, nouvel essai dans {self.retry_waits[attempt]} s :", str(e)[-120:])
+
+    # --- album : dossier Soulseek complet, puis torrent (Lidarr) ---
+    def album_from_soulseek(self, items, states, yt_artist, artist, folder, images):
+        """Dossier Soulseek qui a toutes les pistes de l'album (FLAC de préférence). Les pistes
+        reçues sont rangées ; les autres restent à faire."""
+        album = items[0]["album"]
+        try:
+            responses = self.slsk.search(f"{yt_artist} {re.sub(r'[(\[].*?[)\]]', '', album)}".strip())
+        except Exception as e:
+            log("  Soulseek : recherche impossible :", str(e)[-160:])
+            return []
+        best = pick_folder(responses, items, [yt_artist, artist])
+        if not best:
+            log("  Soulseek : pas de dossier complet pour", album)
+            return []
+        log("  Soulseek : dossier complet", best["quality"], "chez", best["username"][:3] + "…")
+        try:
+            got = self.slsk.download(best["username"], best["files"], self.slsk_timeout * max(1, len(items) // 3))
+        except Exception as e:
+            log("  Soulseek : téléchargement impossible :", str(e)[-160:])
+            return []
+        label = f"{best['quality'].split()[0]} · Soulseek"
+        stored = []
+        for it, st, f in zip(items, states, best["files"]):
+            local = got.get(f["filename"])
+            if not local or st["status"] in ("done", "present"):
+                continue
+            try:
+                self.store_file(self.take(local), folder, self.track_name(it), it, artist, images, label)
+            except Exception as e:
+                log("  Soulseek : rangement impossible :", it["title"], str(e)[-160:])
+                continue
+            st.update(status="done", source=label)
+            stored.append(it["title"])
+        return stored
+
+    def track_name(self, it):
+        return f"{int(it['number']):02d} - {safe(it['title'])}" if it.get("number") else safe(it["title"])
+
+    def album_from_lidarr(self, job, items, states):
+        """Après Lidarr : les pistes qu'il a importées sont faites (« FLAC · Torrent ») ; dossiers à analyser."""
+        info = job.get("lidarr") or {}
+        try:
+            state = self.lidarr.state(info["albumId"])
+        except Exception as e:
+            log("  Lidarr : état illisible :", str(e)[-160:])
+            return []
+        folders = []
+        imported = {base_title(t["title"]): t for t in state["tracks"] if t.get("title")}
+        for it, st in zip(items, states):
+            t = imported.get(base_title(it["title"]))
+            if t and st["status"] not in ("done", "present"):
+                st.update(status="done", source=f"{t['quality'].split()[0]} · Torrent")
+                folder = os.path.dirname(t["path"] or "")
+                if folder and folder not in folders:
+                    folders.append(folder)
+        if not state["complete"]:
+            self.lidarr.give_up(info["albumId"])
+        return folders
+
+    def check_waiting(self, now=None):
+        """Albums confiés à Lidarr : repris quand ils sont importés, quand plus rien ne se télécharge,
+        ou au bout de LIDARR_WAIT (complétés alors par les autres sources). → True si un a repris."""
+        now = now if now is not None else time.time()
+        for job in self.store.waiting():
+            info = job.get("lidarr") or {}
+            if info.get("nextCheck", 0) > now:
+                continue
+            try:
+                state = self.lidarr.state(info["albumId"]) if self.lidarr else {"complete": False, "queued": False}
+            except Exception as e:
+                log("  Lidarr : état illisible :", str(e)[-160:])
+                self.store.update(job["key"], lidarr=dict(info, nextCheck=now + self.lidarr_poll))
+                continue
+            if state["complete"] or not state["queued"] or now - info.get("since", now) > self.lidarr_wait:
+                log("Lidarr :", job["key"], "complet" if state["complete"] else "fin d'attente")
+                self.store.update(job["key"], status="queued", phase="after_lidarr", lidarr=dict(info, nextCheck=0))
+                return True
+            self.store.update(job["key"], lidarr=dict(info, nextCheck=now + self.lidarr_poll))
+        return False
 
     def run_job(self, job):
         key = job["key"]
@@ -585,43 +781,82 @@ class MusicService:
                                          note="Ses titres les plus écoutés sont déjà tous dans la bibliothèque")
         if not items:
             return self.store.update(key, status="failed", error="Aucun titre disponible")
-        self.store.update(key, status="downloading", title=label, artist=artist, tracksTotal=len(items), tracksDone=0,
-                          error=None, note=None)
+        resumed = job.get("phase") == "after_lidarr"
+        known = {i["ref"]: i for i in job.get("items") or []} if resumed else {}
+        ref = lambda it: it["video_id"] or f"n{it['number']}"
+        states = [dict(known.get(ref(it)) or {"ref": ref(it), "title": it["title"], "status": "queued"}) for it in items]
+        count = lambda: sum(1 for s in states if s["status"] in ("done", "present"))
+        self.store.update(key, status="downloading", title=label, artist=artist, tracksTotal=len(items), tracksDone=count(),
+                          error=None, note=None, items=states)
         images, folders = {}, []
-        done, failed = 0, 0
-        for it in items:
-            folder = os.path.join(artist_dir, safe(it["album"]))
-            name = f"{int(it['number']):02d} - {safe(it['title'])}.mp3" if it["number"] else f"{safe(it['title'])}.mp3"
-            dest = os.path.join(folder, name)
-            if not os.path.exists(dest):
+        album_kind = job["kind"] in ("album", "ep", "single")
+        if album_kind and not resumed:
+            folder = os.path.join(artist_dir, safe(items[0]["album"]))
+            # Pistes déjà là (reprise d'une demande) : rien à chercher pour elles
+            for it, st in zip(items, states):
+                if self.existing(os.path.join(folder, self.track_name(it))):
+                    st["status"] = "present"
+            if self.slsk and any(s["status"] == "queued" for s in states):
+                if self.album_from_soulseek(items, states, yt_artist, artist, folder, images):
+                    folders.append(folder)
+                self.store.update(key, items=states, tracksDone=count())
+            # Album incomplet : torrent par Lidarr (albums seulement : le ratio de c411 compte)
+            if job["kind"] == "album" and self.lidarr and any(s["status"] == "queued" for s in states):
                 try:
-                    mp3 = self.fetch(it["video_id"])
-                    if it["cover"] not in images:
-                        images[it["cover"]] = fetch_cover(it["cover"])
-                    tag(mp3, title=it["title"], artists=" & ".join(it["artists"][:3]), album_artist=artist, album=it["album"],
-                        number=it["number"], total=it["total"], year=it["year"], image=images[it["cover"]], source=it["video_id"])
-                    self.write(mp3, dest)
-                    os.remove(mp3)
+                    started = self.lidarr.start(yt_artist, artist_dir, label)
+                except Exception as e:
+                    log("  Lidarr : demande impossible :", str(e)[-160:])
+                    started = None
+                if started:
+                    if folders:
+                        self.refresh_all(folders)
+                    log("  Lidarr : torrent demandé pour", label)
+                    return self.store.update(key, status="waiting", items=states, tracksDone=count(),
+                                             note="Torrent demandé, en attente de Lidarr",
+                                             lidarr=dict(started, since=time.time(), nextCheck=time.time() + self.lidarr_poll))
+        if resumed and self.lidarr:
+            folders += self.album_from_lidarr(job, items, states)
+            self.store.update(key, items=states, tracksDone=count(), note=None)
+        # Piste par piste : Soulseek, puis YouTube Music
+        failed = 0
+        for it, st in zip(items, states):
+            if st["status"] in ("done", "present"):
+                continue
+            folder = os.path.join(artist_dir, safe(it["album"]))
+            name = self.track_name(it)
+            if self.existing(os.path.join(folder, name)):
+                st["status"] = "present"
+            else:
+                try:
+                    path, _, source = self.obtain(it)
+                    self.store_file(path, folder, name, it, artist, images, source)
                 except Exception as e:
                     failed += 1
                     log("  échec", it["title"], "|", str(e)[-200:])
+                    st["status"] = "failed"
                     if BLOCKED.search(str(e)):
-                        if done:
+                        if count():
                             self.refresh_all(folders)
-                        return self.store.update(key, status="failed", tracksDone=done,
+                        return self.store.update(key, status="failed", tracksDone=count(), items=states,
                                                  error="YouTube refuse les téléchargements pour l'instant, réessayez plus tard")
+                    self.store.update(key, items=states)
                     continue
+                st.update(status="done", source=source)
                 time.sleep(self.pause)
             if folder not in folders:
                 folders.append(folder)
-            done += 1
-            self.store.update(key, tracksDone=done)
+            self.store.update(key, tracksDone=count(), items=states)
+        done = count()
         if done == 0:
-            return self.store.update(key, status="failed", error="Aucun titre n'a pu être téléchargé")
+            return self.store.update(key, status="failed", items=states, error="Aucun titre n'a pu être téléchargé")
         self.refresh_all(folders)
         log("fini :", key, f"{done}/{len(items)}", artist_dir)
-        return self.store.update(key, status="done",
+        return self.store.update(key, status="done", phase=None, lidarr=None, items=states,
                                  error=f"{failed} titre(s) introuvable(s) pour l'instant, réessayez plus tard" if failed else None)
+
+    def existing(self, base):
+        """Piste déjà rangée (en MP3 ou en FLAC) : chemin sans extension."""
+        return any(os.path.exists(f"{base}.{e}") for e in AUDIO)
 
     def refresh_all(self, folders):
         # Un seul passage de Plex sur le dossier de l'artiste quand plusieurs albums ont reçu des titres
@@ -633,6 +868,11 @@ class MusicService:
         while True:
             job = self.store.next_queued()
             if not job:
+                try:
+                    if self.lidarr and self.check_waiting():
+                        continue
+                except Exception as e:
+                    log("Lidarr : suivi impossible :", e)
                 self.wake.wait(60)
                 self.wake.clear()
                 continue
@@ -655,6 +895,33 @@ def fetch_cover(url):
 
 
 def tag(path, *, title, artists, album_artist, album, number, total, year, image, source):
+    """Étiquettes d'un MP3 (ID3) ou d'un FLAC (Vorbis), anciennes effacées ; `source` : identifiant
+    YouTube (lien gardé en commentaire) ou nom de la source (« FLAC · Soulseek »)."""
+    comment = f"https://music.youtube.com/watch?v={source}" if VIDEO_ID.match(source or "") else (source or "")
+    if path.lower().endswith(".flac"):
+        from mutagen.flac import FLAC, Picture
+
+        f = FLAC(path)
+        f.delete()
+        f.clear_pictures()
+        f["title"] = title or ""
+        f["artist"] = artists or album_artist
+        f["albumartist"] = album_artist
+        f["album"] = album or "Singles"
+        if number:
+            f["tracknumber"] = str(number)
+            if total:
+                f["tracktotal"] = str(total)
+        if year:
+            f["date"] = str(year)
+        if comment:
+            f["comment"] = comment
+        if image:
+            pic = Picture()
+            pic.type, pic.mime, pic.desc, pic.data = 3, "image/jpeg", "Cover", image
+            f.add_picture(pic)
+        f.save()
+        return
     from mutagen.id3 import APIC, COMM, ID3, ID3NoHeaderError, TALB, TDRC, TIT2, TPE1, TPE2, TRCK
 
     try:
@@ -670,7 +937,8 @@ def tag(path, *, title, artists, album_artist, album, number, total, year, image
         t.add(TRCK(encoding=3, text=f"{number}/{total}" if total else str(number)))
     if year:
         t.add(TDRC(encoding=3, text=str(year)))
-    t.add(COMM(encoding=3, lang="fra", desc="source", text=f"https://music.youtube.com/watch?v={source}"))
+    if comment:
+        t.add(COMM(encoding=3, lang="fra", desc="source", text=comment))
     if image:
         t.add(APIC(encoding=3, mime="image/jpeg", type=3, desc="Cover", data=image))
     t.save(path, v2_version=3)
@@ -704,6 +972,16 @@ def make_write(uid):
         subprocess.run(as_uid + ["mkdir", "-p", os.path.dirname(dest)], check=True, timeout=60)
         subprocess.run(as_uid + ["cp", src, dest], check=True, timeout=300)
     return write
+
+
+def make_discard(uid):
+    """Efface un fichier reçu de Soulseek (et son dossier, s'il est vide) sous l'utilisateur `uid`."""
+    as_uid = ["setpriv", f"--reuid={uid}", f"--regid={uid}", "--clear-groups"] if uid and os.geteuid() == 0 else []
+
+    def discard(path):
+        subprocess.run(as_uid + ["rm", "-f", path], check=True, timeout=60)
+        subprocess.run(as_uid + ["rmdir", "--ignore-fail-on-non-empty", os.path.dirname(path)], timeout=60)
+    return discard
 
 
 def make_refresh(plex_url, plex_token, section="5"):
@@ -789,12 +1067,27 @@ def main():
 
     host, _, port = os.environ.get("MUSIC_REQUEST_LISTEN", "0.0.0.0:5057").rpartition(":")
     work = os.environ.get("MUSIC_REQUEST_WORK", "/var/tmp/music-request")
+    uid = int(os.environ.get("WRITE_UID", "1000"))
+    # Soulseek : clé de slskd lue dans son fichier (seule cette ligne : il contient aussi le mot de passe)
+    slsk_key = os.environ.get("SLSKD_API_KEY") or read_key(os.environ.get("SLSKD_API_KEY_FILE", "/opt/media/slskd.env"), "SLSKD_API_KEY")
+    slsk = Soulseek(os.environ.get("SLSKD_URL", "http://localhost:5030"), slsk_key,
+                    os.environ.get("SLSKD_DOWNLOADS", "/nas2/downloads/soulseek/complete")) if slsk_key else None
+    if slsk and not slsk.ready():
+        log("attention : slskd injoignable ou pas connecté à Soulseek (essayé quand même à chaque titre)")
+    # Torrents : Lidarr (LIDARR_KEY de /opt/media/secrets.env) ; LIDARR_ENABLED=0 le coupe
+    lidarr_key = os.environ.get("LIDARR_KEY")
+    lidarr = Lidarr(os.environ.get("LIDARR_URL", "http://localhost:8686"), lidarr_key, os.environ.get("MUSIC_ROOT", "/nas2/Music")) \
+        if lidarr_key and os.environ.get("LIDARR_ENABLED", "1") != "0" else None
     service = MusicService(
         ytm=YTMusic(),
         store=Store(os.environ.get("MUSIC_REQUEST_STATE", "/opt/media/jobs/state/music-requests.json")),
         root=os.environ.get("MUSIC_ROOT", "/nas2/Music"),
         download=make_download(os.environ.get("YTDLP", "/opt/media/venv-spotdl/bin/yt-dlp"), work),
-        write=make_write(int(os.environ.get("WRITE_UID", "1000"))),
+        write=make_write(uid),
+        discard=make_discard(uid),
+        work=work,
+        slsk=slsk,
+        lidarr=lidarr,
         refresh=make_refresh(os.environ.get("PLEX_URL"), os.environ.get("PLEX_TOKEN")),
         library=PlexLibrary(os.environ["PLEX_URL"], os.environ["PLEX_TOKEN"])
         if os.environ.get("PLEX_URL") and os.environ.get("PLEX_TOKEN") else None,
@@ -805,7 +1098,8 @@ def main():
     except OSError as e:
         log("attention :", service.root, "inaccessible :", e)
     threading.Thread(target=service.worker, daemon=True).start()
-    log(f"demandes de musique sur {host or '0.0.0.0'}:{port}, rangées dans {service.root}")
+    log(f"demandes de musique sur {host or '0.0.0.0'}:{port}, rangées dans {service.root} ; sources :",
+        ", ".join(n for n, on in (("Soulseek", slsk), ("Lidarr", lidarr), ("YouTube Music", True)) if on))
     ThreadingHTTPServer((host or "0.0.0.0", int(port)), make_handler(service, token)).serve_forever()
 
 
