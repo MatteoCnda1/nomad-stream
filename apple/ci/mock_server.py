@@ -159,7 +159,9 @@ def playlists():
          "spotify": {"id": "37i9dQZF1DX0000000000A", "name": "Route des vacances", "owner": "Mattéo", "syncedAt": 1766840000000,
                      "rev": 1, "truncated": False, "total": 17,
                      "tracks": [{"sid": f"sp{i:020d}", "title": x["title"], "artists": [x.get("grandparentTitle", "")],
-                                 "durationMs": x.get("duration"), "status": "ok"} for i, x in enumerate(t[0:40:3])]
+                                 "durationMs": x.get("duration"), "status": "ok",
+                                 **({"source": ["FLAC · Soulseek", "MP3 · YouTube", "FLAC · Soulseek"][i % 3]} if i >= 9 else {})}
+                                for i, x in enumerate(t[0:40:3])]
                      + [{"sid": "sq00000000000000000001", "title": "Titre en route", "artists": ["Artiste"], "status": "pending"},
                         {"sid": "sq00000000000000000002", "title": "Autre en route", "artists": ["Artiste"], "status": "pending"},
                         {"sid": "sq00000000000000000003", "title": "Introuvable", "artists": ["Quelqu'un"], "status": "notfound"}]}},

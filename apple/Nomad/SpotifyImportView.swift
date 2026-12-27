@@ -131,6 +131,7 @@ struct SpotifySyncSection: View {
     @State private var library = MusicLibrary.shared
     @State private var updating = false
     @State private var showLost = false
+    @State private var showSources = false
     @State private var jobError: String?
 
     var body: some View {
@@ -153,6 +154,23 @@ struct SpotifySyncSection: View {
                 if sp.truncated == true {
                     Text("Seuls les 100 premiers titres sont lus sans compte Spotify\(sp.total.map { " (la playlist en compte \($0))" } ?? "").")
                         .font(.caption).foregroundStyle(Theme.secondaryText)
+                }
+                if let sources = sp.sourcesLabel {
+                    DisclosureGroup(isExpanded: $showSources) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(sp.fetched, id: \.sid) { t in
+                                HStack {
+                                    Text("\(t.title) — \(t.artists.joined(separator: ", "))").lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    Text(t.source ?? "").foregroundStyle(.tertiary)
+                                }
+                                .font(.caption).foregroundStyle(Theme.secondaryText)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } label: {
+                        Text("Téléchargés : \(sources)").font(.caption.weight(.semibold))
+                    }
                 }
                 if !sp.lost.isEmpty {
                     DisclosureGroup(isExpanded: $showLost) {

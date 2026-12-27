@@ -375,6 +375,7 @@ struct SpotifyLink: Codable, Hashable {
         var durationMs: Int?
         var status: String
         var rev: Int?
+        var source: String?  // « FLAC · Soulseek », « MP3 · YouTube »… pour un titre téléchargé
     }
 
     var id: String
@@ -391,6 +392,17 @@ struct SpotifyLink: Codable, Hashable {
     var pending: Int { tracks.filter { $0.status == "pending" }.count }
     var lost: [Track] { tracks.filter { $0.status == "notfound" || $0.status == "failed" } }
     var missing: Int { tracks.filter { $0.status == "missing" }.count }
+    /// Titres téléchargés, avec leur source et qualité
+    var fetched: [Track] { tracks.filter { $0.status == "ok" && $0.source != nil } }
+    /// « 8 en FLAC · Soulseek, 2 en MP3 · YouTube » ; un seul titre : « FLAC · Soulseek »
+    var sourcesLabel: String? {
+        var counts: [String: Int] = [:]
+        for t in fetched { counts[t.source!, default: 0] += 1 }
+        let sorted = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+        if sorted.isEmpty { return nil }
+        if sorted.count == 1, sorted[0].value == 1 { return sorted[0].key }
+        return sorted.map { "\($0.value) en \($0.key)" }.joined(separator: ", ")
+    }
 
     private enum CodingKeys: String, CodingKey { case id, name, owner, cover, total, truncated, syncedAt, rev, tracks }
 
@@ -415,6 +427,7 @@ struct SpotifyProgress: Decodable, Hashable {
     let pending: Int
     let notFound: Int
     let missing: Int
+    let sources: [String: Int]?
 }
 
 /// Aperçu avant import (`GET /api/profiles/:pid/spotify/preview`).
