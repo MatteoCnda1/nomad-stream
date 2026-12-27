@@ -330,6 +330,7 @@
   }
 
   function exitApp() {
+    if (window.NomadAndroid) { window.NomadAndroid.exit(); return; } // appli Android TV (tv/android/)
     if (IN_APP && window.parent !== window) window.parent.postMessage("nomad:exit", "*");
     else {
       try { window.tizen.application.getCurrentApplication().exit(); } catch (e) { /* navigateur */ }
@@ -395,18 +396,28 @@
     view.appendChild(box);
   }
 
-  // Barre du haut : Accueil, Films, Séries, profil
+  // Demandes de films et séries acceptées par ce serveur (Seerr configuré) : null tant qu'inconnu
+  var canRequest = null;
+  function checkRequests(cb) {
+    getJSON("/api/request/status", function (err, d) {
+      if (!err) canRequest = !!(d && d.enabled);
+      cb();
+    });
+  }
+
+  // Barre du haut : Accueil, Films, Séries, Animés, Rechercher, Demander, profil
   function nav(currentTab) {
     var n = byId("nav");
     clear(n);
     n.className = "";
     n.appendChild(el("div", "logo", "Nomad"));
-    var tabs = [["home", "Accueil"], ["movies", "Films"], ["shows", "Séries"]];
+    var tabs = [["home", "Accueil"], ["movies", "Films"], ["shows", "Séries"], ["anime", "Animés"], ["search", "Rechercher"]];
+    if (canRequest) tabs.push(["ask", "Demander"]);
     each(tabs, function (t) {
       var b = el("div", "tab f nav-item" + (t[0] === currentTab ? " current" : ""), t[1]);
       b.setAttribute("data-k", "nav-" + t[0]);
       b._action = function () {
-        if (t[0] === "home") show("home", {}, { root: true });
+        if (t[0] === "home" || t[0] === "search" || t[0] === "ask") show(t[0], {}, { root: true });
         else show("grid", { kind: t[0] }, { root: true });
       };
       n.appendChild(b);
@@ -486,9 +497,15 @@
     getJSON("/api/profiles", function (err, data) {
       var list = (data && data.profiles) || [];
       if (err && err.status !== 404) return failure(view, "La passerelle Nomad ne répond pas.", function () { show("profiles", args, { replace: true }); });
-      if (!list.length) { setProfile(null); return show("home", {}, { root: true }); }
+      if (!list.length) {
+        setProfile(null);
+        return checkRequests(function () { show("home", {}, { root: true }); });
+      }
       var last = storeGet("nomad-tv-profile");
-      if (list.length === 1 && !args.force) { setProfile(list[0]); return show("home", {}, { root: true }); }
+      if (list.length === 1 && !args.force) {
+        setProfile(list[0]);
+        return checkRequests(function () { show("home", {}, { root: true }); });
+      }
       clear(view);
       var box = el("div", "profiles");
       box.appendChild(el("h1", null, "Qui regarde ?"));
@@ -498,7 +515,11 @@
         c.setAttribute("data-k", p.id);
         c.appendChild(avatar(p));
         c.appendChild(el("div", null, p.name));
-        c._action = function () { setProfile(p); show("home", {}, { root: true }); };
+        c._action = function () {
+          setProfile(p);
+          if (canRequest !== null) return show("home", {}, { root: true });
+          checkRequests(function () { show("home", {}, { root: true }); });
+        };
         if (p.id === last) target = c;
         box.appendChild(c);
       });
@@ -535,27 +556,37 @@
         movies.push(card(it, { key: "m", progress: true, seen: true, sub: it.year ? String(it.year) : "", action: function () { openItem(it); } }));
       });
       if (movies.length) s.appendChild(row("Films ajoutés récemment", movies));
-      var shows = [];
-      each(d.recentShows || [], function (it) {
-        shows.push(card(it, { key: "s", sub: it.year ? String(it.year) : "", action: function () { show("show", { id: it.id }); } }));
-      });
-      if (shows.length) s.appendChild(row("Séries ajoutées récemment", shows));
-      if (!resume.length && !movies.length && !shows.length) s.appendChild(el("div", "empty", "Rien à afficher pour l'instant."));
+      function showRow(title, list, key) {
+        var cards = [];
+        each(list || [], function (it) {
+          cards.push(card(it, { key: key, sub: it.year ? String(it.year) : "", action: function () { show("show", { id: it.id }); } }));
+        });
+        if (cards.length) s.appendChild(row(title, cards));
+        return cards.length;
+      }
+      var shows = showRow("Séries ajoutées récemment", d.recentSeries || d.recentShows, "s");
+      shows += showRow("Animés ajoutés récemment", d.recentAnime, "a");
+      if (!resume.length && !movies.length && !shows) s.appendChild(el("div", "empty", "Rien à afficher pour l'instant."));
       view.appendChild(s);
       ready();
     });
   };
 
-  // Tous les films ou toutes les séries, par pages
+  // Tous les films, toutes les séries ou tous les animés, par pages
+  var KINDS = {
+    movies: { title: "Films", count: " films", url: "/api/movies?" },
+    shows: { title: "Séries", count: " séries", url: "/api/shows?kind=series&" },
+    anime: { title: "Animés", count: " animés", url: "/api/shows?kind=anime&" }
+  };
   var SORTS = [["addedAt:desc", "Récemment ajoutés"], ["titleSort:asc", "Titre A → Z"], ["year:desc", "Année"]];
   SCREENS.grid = function (view, args, ready) {
-    var kind = args.kind === "shows" ? "shows" : "movies";
+    var kind = KINDS[args.kind] ? args.kind : "movies";
     nav(kind);
     var sort = storeGet("nomad-tv-sort-" + kind) || "addedAt:desc";
     var entry = current;
     var s = el("div", "screen");
     var head = el("div", "grid-head");
-    head.appendChild(el("h1", null, kind === "shows" ? "Séries" : "Films"));
+    head.appendChild(el("h1", null, KINDS[kind].title));
     each(SORTS, function (o) {
       var b = button(o[1], function () {
         storeSet("nomad-tv-sort-" + kind, o[0]);
@@ -577,7 +608,7 @@
     function more() {
       if (busy || loaded >= total) return;
       busy = true;
-      var url = "/api/" + kind + "?offset=" + loaded + "&limit=60&sort=" + encodeURIComponent(sort);
+      var url = KINDS[kind].url + "offset=" + loaded + "&limit=60&sort=" + encodeURIComponent(sort);
       getJSON(url, function (err, d) {
         busy = false;
         if (entry !== current) return;
@@ -586,7 +617,7 @@
           return;
         }
         total = d.totalSize || 0;
-        count.textContent = total + (kind === "shows" ? " séries" : " films");
+        count.textContent = total + KINDS[kind].count;
         each(d.items || [], function (it) {
           var index = loaded;
           var c = card(it, { key: "g", progress: true, seen: kind === "movies", sub: it.year ? String(it.year) : "", action: function () { openItem(it); } });
@@ -764,6 +795,242 @@
       if (shown !== undefined) drawEpisodes(shown);
       ready();
     });
+  };
+
+  // Clavier à l'écran, commun à « Rechercher » et « Demander ». Lettres dans l'ordre alphabétique,
+  // plus simple à parcourir à la télécommande qu'un clavier de machine à écrire.
+  var KEY_ROWS = ["ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "0123456789"];
+  var MAX_QUERY = 60;
+
+  // Écran de recherche : `o.search(q, cb)` rend la liste des blocs à afficher sous le clavier
+  function searchScreen(view, args, ready, o) {
+    nav(o.tab);
+    clear(view);
+    var entry = current;
+    var token = 0;
+    var timer = null;
+    var s = el("div", "screen");
+    var field = el("div", "field");
+    var results = el("div", "results");
+    function draw() {
+      field.className = "field" + (args.q ? "" : " none");
+      field.textContent = args.q || o.placeholder;
+    }
+    function run(done) {
+      var mine = ++token;
+      var q = (args.q || "").replace(/^\s+|\s+$/g, "");
+      if (q.length < 2) {
+        clear(results);
+        results.appendChild(el("div", "hint", o.hint));
+        if (done) done();
+        return;
+      }
+      // Les résultats précédents restent affichés pendant la frappe
+      if (!results.querySelector(".card")) {
+        clear(results);
+        results.appendChild(el("div", "hint", "Recherche…"));
+      }
+      o.search(q, function (err, blocks) {
+        if (mine !== token || entry !== current) return;
+        clear(results);
+        if (err) results.appendChild(el("div", "hint", "La recherche ne répond pas. Réessayez dans un instant."));
+        each(blocks || [], function (b) { results.appendChild(b); });
+        lazyImages();
+        if (done) done();
+      });
+    }
+    function type(q) {
+      args.q = q.slice(0, MAX_QUERY);
+      draw();
+      clearTimeout(timer);
+      timer = setTimeout(run, 450);
+    }
+    var keys = el("div", "keys");
+    each(KEY_ROWS, function (letters, i) {
+      var line = el("div", "line");
+      each(letters.split(""), function (ch) {
+        var k = el("div", "key f", ch);
+        k.setAttribute("data-k", "key-" + ch);
+        k._action = function () { type((args.q || "") + ch); };
+        line.appendChild(k);
+      });
+      if (i === 2) {
+        each([
+          ["Espace", function () { if (args.q && !/ $/.test(args.q)) type(args.q + " "); }],
+          ["Effacer", function () { type((args.q || "").slice(0, -1)); }],
+          ["Tout effacer", function () { type(""); }]
+        ], function (b, j) {
+          var w = el("div", "key long f", b[0]);
+          w.setAttribute("data-k", "key-cmd" + j);
+          w._action = b[1];
+          line.appendChild(w);
+        });
+      }
+      keys.appendChild(line);
+    });
+    s.appendChild(field);
+    s.appendChild(keys);
+    s.appendChild(results);
+    view.appendChild(s);
+    draw();
+    // Retour d'une fiche : résultats redessinés avant de rendre le focus à l'élément quitté
+    run(ready);
+  }
+
+  function hintBlock(text) { return el("div", "hint", text); }
+
+  // Recherche dans la bibliothèque ; ce qui n'y est pas se demande d'ici
+  SCREENS.search = function (view, args, ready) {
+    searchScreen(view, args, ready, {
+      tab: "search",
+      placeholder: "Quel film ou quelle série ?",
+      hint: "Choisissez les premières lettres du titre avec les flèches et OK.",
+      search: function (q, cb) {
+        getJSON("/api/search?types=movie,show&q=" + encodeURIComponent(q), function (err, d) {
+          if (err) return cb(err);
+          var blocks = [];
+          function add(title, list, key) {
+            var cards = [];
+            each(list || [], function (it) {
+              if (cards.length >= 30) return;
+              cards.push(card(it, { key: key, sub: it.year ? String(it.year) : "", action: function () { openItem(it); } }));
+            });
+            if (cards.length) blocks.push(row(title, cards));
+          }
+          // Le type du meilleur résultat d'abord
+          var showsFirst = d.top && d.top.type === "show";
+          if (showsFirst) add("Séries et animés", d.shows, "s");
+          add("Films", d.movies, "m");
+          if (!showsFirst) add("Séries et animés", d.shows, "s");
+          if (!blocks.length) blocks.push(hintBlock("Rien dans Nomad pour « " + q + " »."));
+          if (canRequest) {
+            var ask = el("div", "askline");
+            var b = button("Pas trouvé ? Demander « " + q + " »", function () { show("ask", { q: q }); });
+            b.setAttribute("data-k", "ask");
+            ask.appendChild(b);
+            blocks.push(ask);
+          }
+          cb(null, blocks);
+        });
+      }
+    });
+  };
+
+  var STATUS = {
+    none: "À demander", pending: "En attente", processing: "En cours",
+    partial: "En partie", available: "Disponible", blocked: "Bloqué"
+  };
+
+  // Demander un film ou une série absent de Nomad (Seerr, puis Radarr ou Sonarr)
+  SCREENS.ask = function (view, args, ready) {
+    searchScreen(view, args, ready, {
+      tab: "ask",
+      placeholder: "Quel titre voulez-vous demander ?",
+      hint: "Écrivez le titre d'un film ou d'une série qui n'est pas dans Nomad.",
+      search: function (q, cb) {
+        getJSON("/api/request/search?q=" + encodeURIComponent(q), function (err, d) {
+          if (err) return cb(err);
+          var grid = el("div", "grid");
+          each((d && d.results) || [], function (r) {
+            var c = card({ id: r.type + r.tmdbId, title: r.title, thumb: r.poster }, {
+              key: "q",
+              sub: (r.type === "movie" ? "Film" : "Série") + (r.year ? " · " + r.year : ""),
+              action: function () { show("request", { item: r }); }
+            });
+            c.querySelector(".pic").appendChild(el("div", "badge " + r.status, STATUS[r.status] || ""));
+            grid.appendChild(c);
+          });
+          cb(null, [grid.firstChild ? grid : hintBlock("Aucun titre trouvé pour « " + q + " ».")]);
+        });
+      }
+    });
+  };
+
+  // Fiche d'un titre à demander : un bouton pour un film, un bouton par saison pour une série
+  SCREENS.request = function (view, args, ready) {
+    hideNav();
+    loading(view);
+    var entry = current;
+    if (args.item.type === "movie") return draw(args.item);
+    getJSON("/api/request/show/" + args.item.tmdbId, function (err, d) {
+      if (entry !== current) return;
+      if (err || !d) return failure(view, "Impossible d'ouvrir cette série.", refresh);
+      draw(d);
+    });
+
+    function send(body, button, done) {
+      if (button._busy) return;
+      button._busy = true;
+      var label = button.textContent;
+      button.textContent = "Envoi…";
+      request("POST", "/api/request", body, function (err, d) {
+        button._busy = false;
+        if (err) {
+          button.textContent = label;
+          toast((err.data && err.data.error) || "La demande n'est pas partie. Réessayez.");
+          return;
+        }
+        toast("C'est demandé ! Le titre arrivera dans Nomad une fois téléchargé.");
+        done((d && d.status) || "pending");
+      });
+    }
+
+    function draw(m) {
+      clear(view);
+      var isShow = m.type === "show";
+      var frame = detailFrame({ title: m.title, year: m.year, type: m.type, summary: m.overview });
+      if (m.poster) {
+        var img = el("img", "poster");
+        img.src = m.poster.replace("/w342/", "/w500/");
+        frame.root.appendChild(img);
+      }
+      var actions = el("div", "actions");
+      frame.info.appendChild(actions);
+      if (m.plexId) {
+        actions.appendChild(button("▶  Ouvrir dans Nomad", function () { show(isShow ? "show" : "movie", { id: m.plexId }); }, "primary"));
+      }
+      if (!isShow) {
+        var done = {
+          available: "Ce film est déjà dans Nomad.", partial: "Ce film est déjà dans Nomad.",
+          blocked: "Ce film ne peut pas être demandé."
+        };
+        if (m.status === "none") {
+          var ask = button("Demander ce film", function () {
+            send({ type: "movie", tmdbId: m.tmdbId }, ask, function (status) {
+              m.status = status;
+              draw(m);
+            });
+          }, "primary");
+          actions.appendChild(ask);
+        } else {
+          actions.appendChild(el("div", "meta", done[m.status] || "Déjà demandé : il arrivera dans Nomad une fois téléchargé."));
+        }
+      } else if (!m.seasons.length) {
+        actions.appendChild(el("div", "meta", "Aucune saison annoncée pour l'instant."));
+      } else {
+        each(m.seasons, function (se) {
+          var name = se.name + " · " + se.episodes + " épisode" + (se.episodes > 1 ? "s" : "");
+          var line = button("", function () {
+            if (se.status !== "none") return toast(se.name + " : " + (STATUS[se.status] || "").toLowerCase());
+            send({ type: "show", tmdbId: m.tmdbId, seasons: [se.number] }, line, function (status) {
+              se.status = status;
+              label();
+            });
+          }, "season");
+          function label() {
+            line.textContent = se.status === "none" ? "Demander " + name : name + " · " + STATUS[se.status];
+            line.classList.toggle("done", se.status !== "none");
+          }
+          line.setAttribute("data-k", "ask-" + se.number);
+          label();
+          actions.appendChild(line);
+        });
+      }
+      // Un film déjà demandé n'a pas d'autre bouton : il en faut un pour garder la télécommande utile
+      if (!actions.querySelector(".f")) actions.appendChild(button("Retour", back));
+      view.appendChild(frame.root);
+      ready();
+    }
   };
 
   // ---------------------------------------------------------------- Lecteur
