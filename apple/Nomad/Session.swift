@@ -10,7 +10,11 @@ final class Session {
     var state: State = .checking
     var profile: Profile?
     /// Page « Demander » proposée : le serveur a Seerr.
-    private(set) var requestsEnabled = false
+    /// Demandes de films et séries (Seerr) et de musique (service du LXC 103) sur ce serveur.
+    private(set) var videoRequestsEnabled = false
+    private(set) var musicRequestsEnabled = false
+    /// Page « Demander » présente : l'une ou l'autre sorte de demande, comme sur le web.
+    var requestsEnabled: Bool { videoRequestsEnabled || musicRequestsEnabled }
     /// Annonce de la page « Demander » à montrer (une fois par profil, comme sur le web).
     var showsRequestNews = false
     static let requestNewsId = "demander"
@@ -74,7 +78,8 @@ final class Session {
 
     private func checkRequests() async {
         let r: RequestsEnabled? = try? await api.get("/api/request/status")
-        requestsEnabled = r?.enabled ?? false
+        videoRequestsEnabled = r?.enabled ?? false
+        musicRequestsEnabled = r?.music ?? false
         updateNews()
     }
 

@@ -14,7 +14,7 @@ enum DeepLink: Equatable {
     case playlist(String)
     case music
     case search(String)
-    case request(String)
+    case request(String, music: Bool)
     case wishlist
     case account
     case downloads
@@ -48,7 +48,9 @@ enum DeepLink: Equatable {
             default: self = .music
             }
         case "recherche": self = .search(query)
-        case "demander": self = .request(query)
+        case "demander":
+            let type = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "type" }?.value
+            self = .request(query, music: type == "musique")
         case "ma-liste": self = .wishlist
         case "compte": self = .account
         case "telechargements": self = .downloads

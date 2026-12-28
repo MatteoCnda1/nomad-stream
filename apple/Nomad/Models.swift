@@ -454,10 +454,10 @@ struct ServerStatus: Decodable {
     let version: String?
 }
 
-// MARK: Demandes (Seerr, côté serveur)
+// MARK: Demandes (Seerr et service de musique, côté serveur)
 
 enum RequestStatus: String, Decodable {
-    case none, pending, processing, partial, available, blocked
+    case none, pending, processing, partial, available, blocked, failed
 
     init(from decoder: Decoder) throws {
         self = RequestStatus(rawValue: (try? decoder.singleValueContainer().decode(String.self)) ?? "") ?? .blocked
@@ -471,6 +471,7 @@ enum RequestStatus: String, Decodable {
         case .partial: "En partie"
         case .available: "Disponible"
         case .blocked: "Bloqué"
+        case .failed: "Échec"
         }
     }
 }
@@ -519,7 +520,87 @@ struct RequestSent: Decodable {
     let seasons: [Int]?
 }
 
-struct RequestsEnabled: Decodable { let enabled: Bool }
+/// `/api/request/status` : films et séries (`enabled`), musique (`music`, absent sur un ancien serveur).
+struct RequestsEnabled: Decodable {
+    let enabled: Bool
+    let music: Bool?
+}
+
+/// Résultat de `/api/request/music/search` (format de `server/music-requests.js`).
+struct MusicRequestResult: Decodable, Identifiable, Hashable {
+    enum Kind: String, Decodable {
+        case artist, album, single, ep, song
+
+        var label: String {
+            switch self {
+            case .artist: "Artiste"
+            case .album: "Album"
+            case .single: "Single"
+            case .ep: "EP"
+            case .song: "Titre"
+            }
+        }
+    }
+
+    struct Progress: Decodable, Hashable {
+        let done: Int
+        let total: Int
+    }
+
+    let kind: Kind
+    /// Identifiant YouTube Music (artiste UC…, album MPREb_…, titre sur 11 caractères).
+    let id: String
+    let title: String
+    let artist: String?
+    let year: Int?
+    /// Titre seul : son album.
+    let album: String?
+    let cover: String?
+    var status: RequestStatus
+    /// Album Nomad qui le contient déjà, artiste déjà dans Nomad.
+    let plexAlbumId: String?
+    let plexArtistId: String?
+    /// En cours, ou terminée en partie (« 17 / 20 titres »).
+    var progress: Progress?
+    var error: String?
+    /// « Déjà tous dans la bibliothèque »
+    var note: String?
+
+    var isArtist: Bool { kind == .artist }
+    var inNomad: Bool { plexAlbumId != nil || plexArtistId != nil }
+    var isActive: Bool { status == .pending || status == .processing }
+
+    /// « 17 / 20 titres » : en cours, ou terminée en partie.
+    var progressText: String? {
+        guard status == .processing || status == .partial, let p = progress, p.total > 0 else { return nil }
+        return "\(p.done) / \(p.total) titres"
+    }
+
+    /// « Artiste · dans la bibliothèque », « Single · 1996 », « Titre · album »
+    var details: String {
+        if isArtist { return [Kind.artist.label, plexArtistId != nil ? "dans la bibliothèque" : nil].compactMap { $0 }.joined(separator: " · ") }
+        return [kind.label, kind == .song ? album : year.map(String.init)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// Ligne sous la vignette : les détails, précédés de l'artiste.
+    var subtitle: String {
+        if isArtist { return details }
+        return [kind.label, artist, kind == .song ? album : year.map(String.init)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+struct MusicRequestSearch: Decodable { let results: [MusicRequestResult] }
+
+struct MusicRequestBody: Encodable {
+    let kind: String
+    let id: String
+}
+
+/// Réponse à `POST /api/request/music` : l'état de la demande qui vient de partir.
+struct MusicRequestSent: Decodable {
+    let status: RequestStatus
+    let progress: MusicRequestResult.Progress?
+}
 
 struct ProfileList: Decodable { let profiles: [Profile] }
 
