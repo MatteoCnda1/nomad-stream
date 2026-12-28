@@ -3,6 +3,7 @@ import express from "express";
 import { Readable, Transform } from "stream";
 import { pipeline } from "stream/promises";
 import { CLIENT_ID, PLEX_WEB_PROFILE, plexClientId, fetchPlex } from "../plex.js";
+import { createLimiter } from "../image-guard.js";
 import { isNumericId, isSessionId, isPartKey, isHlsSubpath } from "../validate.js";
 
 // Paliers de qualité du transcodage HLS. "original" recopie la vidéo sans la réencoder.
@@ -14,6 +15,13 @@ const QUALITY_PRESETS = {
   "480p": { maxVideoBitrate: "1500", videoResolution: "854x480", videoQuality: "80" },
   "360p": { maxVideoBitrate: "750", videoResolution: "640x360", videoQuality: "70" },
 };
+
+// Ouvertures de fichiers simultanées chez Plex. Pour chaque fichier demandé, Plex garde une connexion
+// à sa base et s'interroge lui-même ; avec 30 ouvertures à la fois, il n'a plus de connexion libre pour
+// se répondre et se fige pour tout le monde (28/12/2026 : une playlist téléchargée sur l'iPhone,
+// 50 titres dans la même seconde). Seule l'ouverture compte : une fois le premier octet reçu, la place
+// est rendue, et les lectures et téléchargements en cours ne sont pas limités.
+const MAX_OPENINGS = 6;
 
 // En-têtes de Plex relayés tels quels au navigateur
 const FORWARDED_HEADERS = [
@@ -29,7 +37,7 @@ const FORWARDED_HEADERS = [
 // - si le navigateur ferme la connexion, la lecture côté Plex est annulée (pas de bande passante gâchée) ;
 // - si Plex cesse d'envoyer des données alors que le navigateur en attend, la réponse est coupée
 //   au bout de `idleMs` pour que le lecteur relance la requête au lieu de rester figé.
-async function proxyStream(req, res, targetUrl, { timeoutMs = 20000, retries = 1, idleMs = 30000, cacheControl } = {}) {
+async function proxyStream(req, res, targetUrl, { timeoutMs = 20000, retries = 1, idleMs = 30000, cacheControl, limit = (task) => task() } = {}) {
   const clientGone = new AbortController();
   res.on("close", () => {
     if (!res.writableFinished) clientGone.abort(new Error("Client déconnecté"));
@@ -42,7 +50,7 @@ async function proxyStream(req, res, targetUrl, { timeoutMs = 20000, retries = 1
     // coupait les playlists HLS à ~10 % de leur longueur (lecture arrêtée au bout de ~10 min)
     const headers = { "accept-encoding": "identity" };
     if (req.headers.range) headers.range = req.headers.range;
-    upstream = await fetchPlex(targetUrl, { headers, timeoutMs, retries, signal: clientGone.signal });
+    upstream = await limit(() => fetchPlex(targetUrl, { headers, timeoutMs, retries, signal: clientGone.signal }));
   } catch (error) {
     if (!res.headersSent && !clientGone.signal.aborted) {
       res.status(504).json({ error: error.message });
@@ -93,19 +101,20 @@ async function proxyStream(req, res, targetUrl, { timeoutMs = 20000, retries = 1
 export function streamRoutes({ plex }) {
   const { plexUrl } = plex;
   const router = express.Router();
+  const openFile = createLimiter(MAX_OPENINGS);
 
   // 12. Streaming direct fichier vidéo (MP4 Direct Play avec support Range HTTP)
   router.get("/api/stream/file", (req, res) => {
     const partKey = req.query.key;
     if (!isPartKey(partKey)) return res.status(400).send("Clé de fichier invalide");
-    proxyStream(req, res, plexUrl(partKey));
+    proxyStream(req, res, plexUrl(partKey), { limit: openFile });
   });
 
   // 13. Streaming Audio direct (Musique, CarPlay, écran de verrouillage)
   router.get("/api/stream/audio", (req, res) => {
     const partKey = req.query.key;
     if (!isPartKey(partKey)) return res.status(400).send("Clé de fichier invalide");
-    proxyStream(req, res, plexUrl(partKey));
+    proxyStream(req, res, plexUrl(partKey), { limit: openFile });
   });
 
   // Sessions de transcodage HLS : session -> identifiant Plex de l'appareil qui l'a ouverte

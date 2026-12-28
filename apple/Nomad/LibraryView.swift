@@ -67,7 +67,8 @@ struct LibraryView: View {
             }
         }
         .onChange(of: sort) { Task { await reload() } }
-        .refreshable { await reload() }
+        // Tâche à part : vider la liste retire la vue, et SwiftUI annulerait la requête (« annulé »)
+        .refreshable { await Task { await reload() }.value }
         .task { if items.isEmpty { await loadMore() } }
     }
 
@@ -86,6 +87,8 @@ struct LibraryView: View {
             items += page.items.filter { new in !items.contains { $0.id == new.id } }
             total = page.items.isEmpty ? items.count : page.totalSize
             error = nil
+        } catch is CancellationError {
+        } catch let e as URLError where e.code == .cancelled {
         } catch { self.error = error.localizedDescription }
     }
 }

@@ -175,6 +175,12 @@ export function catalogRoutes({ plex, cache, availability = NO_FILTER, progress 
         plexFetch(`/library/sections/${SECTIONS.music}/recentlyAdded?X-Plex-Container-Start=0&X-Plex-Container-Size=12`),
       ]);
 
+      // Plex ne répond pas du tout : une erreur (« Réessayer »), pas un accueil vide
+      const results = [onDeckRes, moviesRes, showsRes, musicRes];
+      if (results.every((r) => r.status === "rejected")) {
+        return res.status(503).json({ error: "Plex ne répond pas. Réessayez dans un instant." });
+      }
+
       const items = (r, max) =>
         r.status === "fulfilled" ? (r.value.MediaContainer?.Metadata || []).slice(0, max).map(formatMediaItem) : [];
 
@@ -191,7 +197,8 @@ export function catalogRoutes({ plex, cache, availability = NO_FILTER, progress 
         recentAnime: shows.filter((show) => matchesKind(show, "anime")).slice(0, RECENT_MAX),
         recentMusic: items(musicRes),
       };
-      cache.set("api_hubs", result, 30);
+      // Réponse partielle : pas gardée, pour retrouver l'accueil complet dès la demande suivante
+      if (results.every((r) => r.status === "fulfilled")) cache.set("api_hubs", result, 30);
       await send(result);
     } catch (error) {
       res.status(500).json({ error: error.message });
