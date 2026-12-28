@@ -56,7 +56,25 @@ class FakeYTM:
                      "tracks": [{"videoId": "ccccccccccc", "title": "Ha ha ha", "trackNumber": 1, "artists": [{"name": "JUL"}]}]},
         }
 
+    # Lot de titres : résultats de la recherche de titres selon le début de la requête
+    lot_songs = {
+        "J'oublie tout": [{"resultType": "song", "videoId": SONG, "title": "J'oublie tout", "artists": [{"name": "JUL"}],
+                           "album": {"name": "Dans ma paranoïa"}, "duration_seconds": 201, "thumbnails": THUMB}],
+        "Bella": [
+            {"resultType": "song", "videoId": "bellacover1", "title": "Bella", "artists": [{"name": "Kids United"}], "duration_seconds": 231},
+            {"resultType": "song", "videoId": "bellagims01", "title": "Bella", "artists": [{"name": "GIMS"}],
+             "album": {"name": "Subliminal"}, "duration_seconds": 229, "thumbnails": THUMB},
+        ],
+        "Sapés comme jamais (Remix)": [{"resultType": "song", "videoId": "sapes000001", "title": "Sapés comme jamais",
+                                        "artists": [{"name": "GIMS"}], "duration_seconds": 220}],
+        "Titre inconnu": [{"resultType": "song", "videoId": "autre000001", "title": "Rien à voir", "artists": [{"name": "Personne"}]}],
+    }
+
     def search(self, q, filter, limit):
+        self.queries = getattr(self, "queries", []) + [(q, filter)]
+        lot = [v for k, v in self.lot_songs.items() if q.startswith(k)]
+        if filter == "songs" and lot:
+            return lot[0]
         if filter == "artists":
             return [{"resultType": "artist", "browseId": JUL, "artist": "JUL", "thumbnails": THUMB},
                     {"resultType": "artist", "browseId": NAPS, "artist": "Naps", "thumbnails": THUMB},
@@ -115,7 +133,7 @@ class Base(unittest.TestCase):
         self.fail_message = "ERROR: video unavailable"
         self.store = mr.Store(os.path.join(self.tmp.name, "state.json"))
         self.svc = mr.MusicService(FakeYTM(), self.store, self.root, download, write, self.refreshed.append,
-                                   library=FakeLibrary(), pause=0, retry_waits=(0, 0))
+                                   library=FakeLibrary(), pause=0, retry_waits=(0, 0), search_pause=0)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -275,6 +293,86 @@ class ArtistTest(Base):
         self.assertEqual((failed["status"], len(calls)), ("failed", 1), "429 : arrêt sans nouvel essai")
 
 
+LOT_TRACKS = [
+    {"ref": "sp1", "title": "J'oublie tout", "artists": ["JUL"], "durationMs": 200000},
+    {"ref": "sp2", "title": "Bella - Radio Edit", "artists": ["GIMS", "Vitaa"], "durationMs": 230000},
+    {"ref": "sp3", "title": "Titre inconnu", "artists": ["Quelqu'un"], "durationMs": 180000},
+    {"ref": "sp4", "title": "Sapés comme jamais (Remix)", "artists": ["GIMS"], "durationMs": 221000},
+]
+
+
+class LotTest(Base):
+    def items(self, job):
+        return {i["ref"]: i["status"] for i in self.svc.one("tracks", job["id"])["items"]}
+
+    def test_validation(self):
+        for tracks in [None, [], [{"ref": "../x", "title": "a"}], [{"ref": "a", "title": ""}], [{"ref": "a", "title": "t", "artists": "JUL"}],
+                       [{"ref": "a", "title": "t"}] * 0 + [{"ref": f"r{i}", "title": "t"} for i in range(301)]]:
+            with self.assertRaises(ValueError, msg=tracks):
+                self.svc.request("tracks", "sp_abc", tracks=tracks)
+        with self.assertRaises(ValueError):
+            self.svc.request("tracks", "../etc", tracks=LOT_TRACKS)
+
+    def test_chaque_titre_cherche_puis_range(self):
+        job, created = self.svc.request("tracks", "sp_PL", tracks=LOT_TRACKS + [dict(LOT_TRACKS[0])], title="Ma playlist")
+        self.assertTrue(created)
+        self.assertEqual((job["tracksTotal"], job["title"]), (4, "Ma playlist"), "doublon de ref écarté")
+        done = self.svc.run_job(self.store.next_queued())
+        self.assertEqual((done["status"], done["tracksDone"], done["tracksTotal"]), ("done", 2, 4))
+        self.assertIn("2 introuvable(s)", done["error"])
+        self.assertEqual(self.items(done), {"sp1": "done", "sp2": "done", "sp3": "notfound", "sp4": "notfound"},
+                         "un remix ne prend pas l'original")
+        # Le bon « Bella » (artiste en commun), rangé sous le nom que Plex connaît
+        self.assertEqual(self.downloaded, [SONG, "bellagims01"])
+        self.assertEqual(self.files(), ["JUL/Dans ma paranoïa/J'oublie tout.mp3", "Maitre Gims/Subliminal/Bella.mp3"])
+        self.assertEqual(self.tags[1]["album_artist"], "Maitre Gims")
+        self.assertEqual(self.tags[1]["artists"], "GIMS")
+        got = {i["ref"]: i.get("got") for i in self.svc.one("tracks", "sp_PL")["items"]}
+        self.assertEqual(got["sp2"], {"title": "Bella", "artist": "Maitre Gims", "album": "Subliminal"})
+        self.assertEqual(sorted(self.refreshed), sorted([os.path.join(self.root, "JUL", "Dans ma paranoïa"),
+                                                         os.path.join(self.root, "Maitre Gims", "Subliminal")]))
+        self.assertEqual([q for q, f in self.svc.ytm.queries if f == "songs"],
+                         ["J'oublie tout JUL", "Bella - Radio Edit GIMS Vitaa", "Titre inconnu Quelqu'un", "Sapés comme jamais (Remix) GIMS"])
+        self.assertNotIn("items", self.svc.listing()[0], "liste sans le détail des lots")
+
+    def test_deja_dans_le_dossier_saute(self):
+        os.makedirs(os.path.join(self.root, "JUL", "Autre"))
+        open(os.path.join(self.root, "JUL", "Autre", "03 - J'oublie tout.mp3"), "w").close()
+        self.svc.request("tracks", "sp_PL", tracks=LOT_TRACKS[:1])
+        done = self.svc.run_job(self.store.next_queued())
+        self.assertEqual((done["status"], done["tracksDone"], self.downloaded), ("done", 1, []))
+        self.assertEqual(self.items(done), {"sp1": "present"})
+
+    def test_lot_recu_pendant_un_telechargement(self):
+        self.svc.request("tracks", "sp_PL", tracks=LOT_TRACKS[:2])
+        job = self.store.next_queued()
+        self.store.update(job["key"], status="downloading")
+        again, created = self.svc.request("tracks", "sp_PL", tracks=LOT_TRACKS[1:3])
+        self.assertFalse(created)
+        self.store.update(job["key"], status="queued")
+        after = self.svc.run_job(self.store.next_queued())
+        self.assertEqual(after["status"], "queued", "le lot suivant prend la suite")
+        self.assertEqual(self.items(after), {"sp2": "done", "sp3": "queued"}, "déjà fait : gardé")
+        self.downloaded.clear()
+        final = self.svc.run_job(self.store.next_queued())
+        self.assertEqual((final["status"], self.downloaded), ("done", []))
+        self.assertEqual(self.items(final), {"sp2": "done", "sp3": "notfound"})
+
+    def test_youtube_bloque_le_reste_attend(self):
+        self.failing = {"bellagims01"}
+        self.fail_message = "Sign in to confirm you're not a bot"
+        self.svc.request("tracks", "sp_PL", tracks=LOT_TRACKS)
+        failed = self.svc.run_job(self.store.next_queued())
+        self.assertEqual((failed["status"], failed["tracksDone"]), ("failed", 1))
+        self.assertIn("YouTube refuse", failed["error"])
+        self.assertEqual(self.items(failed), {"sp1": "done", "sp2": "queued", "sp3": "queued", "sp4": "queued"})
+        self.assertEqual(self.refreshed, [os.path.join(self.root, "JUL", "Dans ma paranoïa")])
+        self.failing = set()
+        _, created = self.svc.request("tracks", "sp_PL", tracks=LOT_TRACKS[1:])
+        self.assertTrue(created)
+        self.assertEqual(self.svc.run_job(self.store.next_queued())["tracksDone"], 1)
+
+
 class PlexLibraryTest(unittest.TestCase):
     def test_nom_et_titres_depuis_plex(self):
         from http.server import BaseHTTPRequestHandler
@@ -350,6 +448,14 @@ class HttpTest(Base):
         self.assertEqual(self.call("/requests", {"kind": "album", "id": "nope"})[0], 400)
         status, body = self.call("/requests")
         self.assertEqual([r["id"] for r in body["requests"]], [ALBUM])
+
+    def test_lot_et_son_etat(self):
+        status, job = self.call("/requests", {"kind": "tracks", "id": "sp_PL", "title": "Top", "tracks": LOT_TRACKS})
+        self.assertEqual((status, job["kind"], job["tracksTotal"]), (201, "tracks", 4))
+        self.assertEqual(self.call("/requests", {"kind": "tracks", "id": "sp_PL", "tracks": []})[0], 400)
+        status, one = self.call("/requests/tracks/sp_PL")
+        self.assertEqual((status, [i["status"] for i in one["items"]]), (200, ["queued"] * 4))
+        self.assertEqual(self.call("/requests/tracks/inconnu")[0], 404)
 
 
 if __name__ == "__main__":

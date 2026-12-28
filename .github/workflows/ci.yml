@@ -75,7 +75,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # Python du runner (3.12 et plus) ; le LXC a 3.13
-      - run: python3 -m py_compile services/music-request/music_request.py
+      - run: python3 -m py_compile services/music-request/music_request.py services/music-request/sources.py
       - run: python3 -m unittest discover -s services/music-request -v
 
   automerge:

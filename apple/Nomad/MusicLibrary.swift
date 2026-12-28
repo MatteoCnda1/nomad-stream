@@ -274,7 +274,37 @@ final class MusicLibrary {
         c.partId = t.partId
         c.trackNumber = t.trackNumber
         c.genres = t.genres ?? []
+        c.spotifyId = t.spotifyId
         return c
+    }
+
+    // MARK: Import de playlists Spotify (comme l'appli web : server/spotify-import.js)
+
+    /// Aperçu d'une playlist Spotify : nom, pochette, nombre de titres, combien déjà dans Nomad.
+    func previewSpotify(_ link: String) async throws -> SpotifyPreview {
+        guard let profileId else { throw APIError.server(404, "Choisissez d'abord un profil") }
+        return try await API.shared.get("/api/profiles/\(profileId)/spotify/preview", query: ["url": link])
+    }
+
+    /// Import, ou mise à jour de la playlist déjà importée depuis ce lien ; le profil est relu ensuite.
+    @discardableResult
+    func importSpotify(_ link: String) async throws -> SpotifyImportResult {
+        guard let profileId else { throw APIError.server(404, "Choisissez d'abord un profil") }
+        let result: SpotifyImportResult = try await API.shared.post("/api/profiles/\(profileId)/spotify/import", json: ["url": link])
+        await refresh()
+        let p = result.progress
+        toast = "\(result.created ? "Playlist importée" : "Playlist mise à jour") : \(p.inLibrary) / \(p.total) titres"
+            + (p.pending > 0 ? ", \(p.pending) en téléchargement" : "")
+        return result
+    }
+
+    /// Avancement d'une playlist importée : le serveur range les titres arrivés ; le profil est relu
+    /// s'il a changé la playlist. Renvoie l'erreur du téléchargement, s'il est arrêté.
+    func spotifyProgress(_ playlistId: String) async -> String? {
+        guard let profileId, let local = playlist(playlistId)?.spotify else { return nil }
+        guard let status: SpotifyStatus = try? await API.shared.get("/api/profiles/\(profileId)/playlists/\(playlistId)/spotify") else { return nil }
+        if let remote = status.playlist.spotify, remote.rev != local.rev { await refresh() }
+        return status.job?.status == "failed" ? status.job?.error : nil
     }
 
     // MARK: Récemment écoutés (sur l'appareil, par profil)

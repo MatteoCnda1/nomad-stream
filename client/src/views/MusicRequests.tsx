@@ -11,6 +11,7 @@ import { useHistoryOverlay } from "../router";
 import { PlayGlyph, Sk } from "../components/ui";
 import { TILE_GRID } from "../components/LibraryHeader";
 import { StatusBadge } from "./RequestView";
+import { sourcesLabel } from "../utils/format";
 
 const KIND_LABEL: Record<MusicKind, string> = { artist: "Artiste", album: "Album", single: "Single", ep: "EP", song: "Titre" };
 const ARTIST_TOP = 20;
@@ -125,6 +126,7 @@ const MusicSheet: React.FC<{
             </p>
           )}
           {result.note && <p className="text-center text-sm text-muted">{result.note}</p>}
+          {sourcesLabel(result.sources) && <p className="text-center text-[13px] text-faint">Source : {sourcesLabel(result.sources)}</p>}
           {result.status === "pending" && <p className="text-center text-sm text-muted">En file d'attente : les demandes partent une par une.</p>}
           {result.error && <p role="alert" className="text-sm text-accent-text">{result.error}</p>}
           {error && <p role="alert" className="text-sm text-accent-text">{error}</p>}

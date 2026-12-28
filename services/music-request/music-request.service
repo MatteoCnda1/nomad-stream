@@ -1,6 +1,6 @@
 # Demandes de musique de Nomad (LXC 103). Installé par install.sh.
 [Unit]
-Description=Nomad : demandes de musique (YouTube Music, yt-dlp)
+Description=Nomad : demandes de musique (Soulseek, Lidarr, YouTube Music)
 After=network-online.target remote-fs.target
 Wants=network-online.target
 

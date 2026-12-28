@@ -34,6 +34,9 @@ struct MediaItem: Codable, Identifiable, Hashable {
     /// Épisode vu en entier, et date du dernier visionnage (ms) : choix de l'épisode suivant.
     var watched: Bool? = nil
     var lastViewedAt: Double? = nil
+    /// Titre d'une playlist importée de Spotify (absent : ajouté dans Nomad). Gardé tel quel
+    /// quand la playlist est renvoyée au serveur.
+    var spotifyId: String? = nil
 
     var displayTitle: String { title ?? "Sans titre" }
     var isShow: Bool { type == "show" }
@@ -111,6 +114,7 @@ struct MediaItem: Codable, Identifiable, Hashable {
         arc = try? c.decodeIfPresent(EpisodeArc.self, forKey: .arc)
         watched = try? c.decodeIfPresent(Bool.self, forKey: .watched)
         lastViewedAt = try? c.decodeIfPresent(Double.self, forKey: .lastViewedAt)
+        spotifyId = try? c.decodeIfPresent(String.self, forKey: .spotifyId)
     }
 
     init(id: String, title: String?) {
@@ -341,6 +345,8 @@ struct Playlist: Codable, Identifiable, Hashable {
     var updatedAt: Double? = nil
     var tracks: [MediaItem]
     var coverArt: String? = nil
+    /// Playlist importée de Spotify (gérée par le serveur, renvoyée telle quelle).
+    var spotify: SpotifyLink? = nil
 
     var isLiked: Bool { id == MusicLibrary.likedId }
     var totalDuration: Int { tracks.compactMap(\.duration).reduce(0, +) }
@@ -355,6 +361,103 @@ struct Playlist: Codable, Identifiable, Hashable {
         }
         return out
     }
+}
+
+// MARK: Import de playlists Spotify (server/spotify-import.js)
+
+/// Lien d'une playlist importée de Spotify : ses titres dans l'ordre Spotify, chacun avec son état
+/// (ok, pending : en téléchargement, notfound, failed, missing : téléchargement non configuré).
+struct SpotifyLink: Codable, Hashable {
+    struct Track: Codable, Hashable {
+        var sid: String
+        var title: String
+        var artists: [String]
+        var durationMs: Int?
+        var status: String
+        var rev: Int?
+        var source: String?  // « FLAC · Soulseek », « MP3 · YouTube »… pour un titre téléchargé
+    }
+
+    var id: String
+    var name: String
+    var owner: String?
+    var cover: String?
+    var total: Int?
+    var truncated: Bool?
+    var syncedAt: Double
+    var rev: Int
+    var tracks: [Track]
+
+    var inLibrary: Int { tracks.filter { $0.status == "ok" }.count }
+    var pending: Int { tracks.filter { $0.status == "pending" }.count }
+    var lost: [Track] { tracks.filter { $0.status == "notfound" || $0.status == "failed" } }
+    var missing: Int { tracks.filter { $0.status == "missing" }.count }
+    /// Titres téléchargés, avec leur source et qualité
+    var fetched: [Track] { tracks.filter { $0.status == "ok" && $0.source != nil } }
+    /// « 8 en FLAC · Soulseek, 2 en MP3 · YouTube » ; un seul titre : « FLAC · Soulseek »
+    var sourcesLabel: String? {
+        var counts: [String: Int] = [:]
+        for t in fetched { counts[t.source!, default: 0] += 1 }
+        let sorted = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+        if sorted.isEmpty { return nil }
+        if sorted.count == 1, sorted[0].value == 1 { return sorted[0].key }
+        return sorted.map { "\($0.value) en \($0.key)" }.joined(separator: ", ")
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, owner, cover, total, truncated, syncedAt, rev, tracks }
+
+    // Un champ inattendu ne fait pas perdre la playlist (ni le profil)
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        owner = try? c.decodeIfPresent(String.self, forKey: .owner)
+        cover = try? c.decodeIfPresent(String.self, forKey: .cover)
+        total = try? c.decodeIfPresent(Int.self, forKey: .total)
+        truncated = try? c.decodeIfPresent(Bool.self, forKey: .truncated)
+        syncedAt = (try? c.decodeIfPresent(Double.self, forKey: .syncedAt)) ?? 0
+        rev = (try? c.decodeIfPresent(Int.self, forKey: .rev)) ?? 0
+        tracks = (try? c.decodeIfPresent([Track].self, forKey: .tracks)) ?? []
+    }
+}
+
+struct SpotifyProgress: Decodable, Hashable {
+    let total: Int
+    let inLibrary: Int
+    let pending: Int
+    let notFound: Int
+    let missing: Int
+    let sources: [String: Int]?
+}
+
+/// Aperçu avant import (`GET /api/profiles/:pid/spotify/preview`).
+struct SpotifyPreview: Decodable, Hashable {
+    struct Existing: Decodable, Hashable { let id: String; let title: String }
+    let id: String
+    let url: String
+    let name: String
+    let owner: String?
+    let cover: String?
+    let readable: Int
+    let total: Int?
+    let truncated: Bool
+    let inLibrary: Int
+    let missing: Int
+    let canDownload: Bool
+    let existing: Existing?
+}
+
+struct SpotifyImportResult: Decodable {
+    let playlist: Playlist
+    let created: Bool
+    let progress: SpotifyProgress
+}
+
+struct SpotifyStatus: Decodable {
+    struct Job: Decodable { let status: String; let error: String? }
+    let playlist: Playlist
+    let progress: SpotifyProgress
+    let job: Job?
 }
 
 struct ProfileData: Decodable {

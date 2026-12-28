@@ -96,7 +96,9 @@ struct PlaylistView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    if pl.tracks.isEmpty {
+                    // Playlist importée de Spotify : avancement et mise à jour
+                    if pl.spotify != nil { SpotifySyncSection(playlist: pl) }
+                    if pl.tracks.isEmpty && pl.spotify == nil {
                         ContentUnavailableView("Playlist vide", systemImage: "music.note.list",
                                                description: Text("Menu « … » d'un titre → Ajouter à une playlist."))
                     }

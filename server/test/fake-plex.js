@@ -264,6 +264,7 @@ export async function startFakePlex() {
   const transcoded = []; // images demandées au transcodeur photo
   const transcodes = { active: 0, peak: 0 }; // transcodages photo simultanés
   const behaviors = new Map();
+  const added = [];
   let down = false;
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, "http://plex");
@@ -307,7 +308,13 @@ export async function startFakePlex() {
     // (toutes les connexions coupées) chaque fois qu'on lui demande cette image
     onTranscode: (imagePath, behavior) => behaviors.set(`transcode ${imagePath}`, behavior),
     restart: () => (down = false),
+    // Titre arrivé dans la bibliothèque (téléchargé puis analysé par Plex)
+    addTrack: (id, title, artistName, albumName) => {
+      MUSIC[10].push(track(id, title, artistName, albumName));
+      added.push(String(id));
+    },
     close: () => {
+      MUSIC[10] = MUSIC[10].filter((t) => !added.includes(t.ratingKey));
       server.closeAllConnections();
       server.close();
     },

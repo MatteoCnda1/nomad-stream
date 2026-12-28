@@ -5,6 +5,7 @@ import { SwipeRow } from "../components/SwipeRow";
 import { useWishlist } from "../context/WishlistContext";
 import { PlaylistArt } from "../components/PlaylistArt";
 import { PlaylistDownloadButton } from "../components/PlaylistDownloadButton";
+import { SpotifySyncPanel } from "../components/SpotifyImport";
 import { useMusicDownloads } from "../context/MusicDownloadsContext";
 import { useOnline } from "../hooks/useOnline";
 import {
@@ -132,10 +133,11 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
         art={
           <PlaylistArt
             tracks={tracks}
+            images={playlist.coverArt ? [playlist.coverArt] : undefined}
             className="w-[140px] h-[140px] sm:w-[176px] sm:h-[176px] flex-shrink-0"
           />
         }
-        eyebrow="Playlist personnalisée"
+        eyebrow={playlist.spotify ? "Playlist importée de Spotify" : "Playlist personnalisée"}
         title={playlist.title}
         meta={
           <>
@@ -209,6 +211,9 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
           <Trash2 className="w-5 h-5" strokeWidth={1.9} />
         </button>
       </div>
+
+      {/* Playlist importée de Spotify : avancement et mise à jour */}
+      {playlist.spotify && <SpotifySyncPanel playlist={playlist} />}
 
       {/* État du téléchargement */}
       {download.enabled && download.total > 0 && (

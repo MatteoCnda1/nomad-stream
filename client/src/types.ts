@@ -43,6 +43,7 @@ export interface MediaItem {
   score?: number; // pertinence dans une recherche (0 à 1)
   autoplay?: boolean; // ajouté à la file par la lecture continue
   unavailable?: boolean; // playlist, « Ma liste » : introuvable dans la bibliothèque (#67)
+  spotifyId?: string; // titre d'une playlist importée de Spotify (absent : ajouté dans Nomad)
 }
 
 export interface StreamTrack {
@@ -114,6 +115,49 @@ export interface Playlist {
   updatedAt: number;
   tracks: MediaItem[];
   coverArt?: string | null;
+  spotify?: SpotifyLink; // playlist importée de Spotify (gérée par la passerelle)
+}
+
+// Import d'une playlist Spotify (server/spotify-playlist.js) : état de chaque titre Spotify
+export type SpotifyTrackStatus = "ok" | "pending" | "notfound" | "failed" | "missing";
+export interface SpotifyLink {
+  id: string;
+  name: string;
+  owner?: string;
+  cover?: string | null;
+  total?: number | null; // titres annoncés par Spotify
+  truncated?: boolean; // plus de 100 titres : seuls les 100 premiers ont pu être lus
+  syncedAt: number;
+  rev: number;
+  // source : « FLAC · Soulseek », « MP3 · YouTube »… pour un titre téléchargé
+  tracks: { sid: string; title: string; artists: string[]; durationMs?: number | null; status: SpotifyTrackStatus; source?: string }[];
+}
+
+// Titres téléchargés par source et qualité : { "FLAC · Soulseek": 8, "MP3 · YouTube": 2 }
+export type SourceCounts = Record<string, number>;
+
+export interface SpotifyProgress {
+  total: number;
+  inLibrary: number;
+  pending: number;
+  notFound: number;
+  missing: number;
+  sources?: SourceCounts | null;
+}
+
+export interface SpotifyPreview {
+  id: string;
+  url: string;
+  name: string;
+  owner: string;
+  cover: string | null;
+  readable: number;
+  total: number | null;
+  truncated: boolean;
+  inLibrary: number;
+  missing: number;
+  canDownload: boolean;
+  existing: { id: string; title: string } | null;
 }
 
 // Genre de la musique (#50) : un dossier de genre de la bibliothèque (« Rap FR », « Reggae »…)
@@ -199,4 +243,5 @@ export interface MusicRequestResult {
   progress: { done: number; total: number } | null; // en cours, ou terminée en partie (17 / 20)
   error: string | null;
   note: string | null; // « déjà tous dans la bibliothèque »
+  sources?: SourceCounts | null; // source et qualité des titres faits
 }

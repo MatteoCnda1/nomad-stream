@@ -7,16 +7,17 @@ set -eu
 here=$(dirname "$0")
 PVE=${PVE:-root@192.168.1.118}
 ssh "$PVE" 'mkdir -p /tmp/music-request'
-scp -q "$here/music_request.py" "$here/music-request.service" "$here/music-request.env.example" "$PVE:/tmp/music-request/"
+scp -q "$here/music_request.py" "$here/sources.py" "$here/music-request.service" "$here/music-request.env.example" "$PVE:/tmp/music-request/"
 ssh "$PVE" sh -s <<'REMOTE'
 set -eu
-for f in music_request.py music-request.service music-request.env.example; do
+for f in music_request.py sources.py music-request.service music-request.env.example; do
   pct push 103 /tmp/music-request/$f /tmp/$f
 done
 rm -rf /tmp/music-request
 pct exec 103 -- sh -c '
   set -eu
   install -m 755 /tmp/music_request.py /opt/media/jobs/music_request.py
+  install -m 644 /tmp/sources.py /opt/media/jobs/sources.py
   install -m 644 /tmp/music-request.service /etc/systemd/system/music-request.service
   mkdir -p /var/tmp/music-request /var/log/media-jobs
   if [ ! -f /etc/music-request.env ]; then
@@ -24,7 +25,7 @@ pct exec 103 -- sh -c '
     sed "s|^MUSIC_REQUEST_TOKEN=.*|MUSIC_REQUEST_TOKEN=$tok|" /tmp/music-request.env.example > /etc/music-request.env
     chmod 600 /etc/music-request.env
   fi
-  rm -f /tmp/music_request.py /tmp/music-request.service /tmp/music-request.env.example
+  rm -f /tmp/music_request.py /tmp/sources.py /tmp/music-request.service /tmp/music-request.env.example
   systemctl daemon-reload
   systemctl enable --now music-request
   systemctl restart music-request
