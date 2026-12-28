@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Seulement : quelle appli passe devant, parmi ces trois, et les appuis sur OK. Pas le contenu de l'écran. -->
+<!-- Seulement : quand YouTube passe devant, et la touche YouTube. Pas le contenu de l'écran. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/touche_nomad_description"
     android:accessibilityEventTypes="typeWindowStateChanged"
@@ -8,4 +8,4 @@
     android:canRequestFilterKeyEvents="true"
     android:canRetrieveWindowContent="false"
     android:notificationTimeout="0"
-    android:packageNames="com.google.android.youtube.tv,com.google.android.tvlauncher,fr.nomadstream.tv" />
+    android:packageNames="com.google.android.youtube.tv" />
