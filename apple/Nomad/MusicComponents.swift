@@ -41,7 +41,7 @@ extension View {
             switch route {
             case .show(let id): ShowView(showId: id)
             case .wishlist: WishlistView()
-            case .request: RequestView()
+            case .request(let query, let music): RequestView(initialQuery: query, initialKind: music ? .music : nil)
             case .account: AccountView()
             case .movie(let id): DetailView(itemId: id)
             case .downloads: DownloadsView()
@@ -54,7 +54,8 @@ extension View {
 enum AppRoute: Hashable {
     case show(String)
     case wishlist
-    case request
+    /// Page « Demander » ; `music` : onglet Musique (comme `/demander?type=musique` sur le web).
+    case request(query: String = "", music: Bool = false)
     case account
     case movie(String)
     case downloads
