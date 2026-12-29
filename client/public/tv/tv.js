@@ -1042,6 +1042,38 @@
 
   function playerEl(id) { return byId(id); }
 
+  // Langue préférée du profil (profile.lang, ex. "fr") : piste audio dans cette langue si le titre
+  // en a une (sans sous-titres), sinon sous-titres complets dans cette langue sur l'audio d'origine
+  var LANG_CODES = { fr: ["fr", "fre", "fra"], en: ["en", "eng"], es: ["es", "spa"], it: ["it", "ita"], de: ["de", "ger", "deu"] };
+  var LANG_NAMES = { fr: /fran[cç]ais|french/i, en: /anglais|english/i, es: /espagnol|spanish|espa[nñ]ol/i, it: /italien|italian/i, de: /allemand|german|deutsch/i };
+  var REGIONAL = /canada|qu[ée]bec|vfq/i;
+  function inLang(x, lang) {
+    var codes = LANG_CODES[lang] || [lang];
+    if (codes.indexOf(String(x.languageCode || "").toLowerCase()) >= 0) return true;
+    var re = LANG_NAMES[lang];
+    return !!(re && (re.test(x.language || "") || (x.languageCode === "und" && re.test(x.title || ""))));
+  }
+  function preferredTracks(m, audio, subtitle) {
+    var lang = profile && profile.lang;
+    if (!lang) return { audio: audio, subtitle: subtitle };
+    var cur = null, found = null;
+    each(m.audioStreams || [], function (x) {
+      if (x.id === audio) cur = x;
+      // Version de France préférée à celle du Québec quand les deux existent
+      if (inLang(x, lang) && (found === null || (REGIONAL.test(found.title || "") && !REGIONAL.test(x.title || "")))) found = x;
+    });
+    if (cur && inLang(cur, lang)) return { audio: audio, subtitle: null };
+    if (found) return { audio: found.id, subtitle: null };
+    var full = null, forced = null;
+    each(m.subtitleStreams || [], function (x) {
+      if (!inLang(x, lang)) return;
+      if (x.forced || /forc/i.test(x.title || "")) { if (forced === null) forced = x; }
+      else if (full === null) full = x;
+    });
+    var sub = full || forced;
+    return { audio: audio, subtitle: sub ? sub.id : subtitle };
+  }
+
   function play(id, opts) {
     openPlayer();
     centerSpinner("Préparation…");
@@ -1054,7 +1086,10 @@
       each(m.audioStreams || [], function (x) { if (x.selected && a === null) a = x.id; });
       if (a === null && m.audioStreams && m.audioStreams.length) a = m.audioStreams[0].id;
       each(m.subtitleStreams || [], function (x) { if (x.selected && s === null) s = x.id; });
+      var pref = preferredTracks(m, a, s);
       P.defaultAudio = a;
+      a = pref.audio;
+      s = pref.subtitle;
       P.audio = a;
       P.subtitle = s;
       P.dirty = false;
