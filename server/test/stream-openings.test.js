@@ -10,6 +10,8 @@ test("50 titres demandés d'un coup : 6 ouvertures au plus chez Plex, tous servi
   let max = 0;
   const plex = http.createServer((req, res) => {
     if (!req.url.startsWith("/library/parts/")) return res.writeHead(404).end();
+    // Sans download=1, Plex coupe un fichier dès qu'un autre est demandé
+    if (!new URL(req.url, "http://x").searchParams.has("download")) return res.writeHead(503).end();
     max = Math.max(max, ++opening);
     setTimeout(() => {
       opening--;
