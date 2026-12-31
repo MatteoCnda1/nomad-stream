@@ -102,19 +102,23 @@ export function streamRoutes({ plex }) {
   const { plexUrl } = plex;
   const router = express.Router();
   const openFile = createLimiter(MAX_OPENINGS);
+  // download=1 : Plex envoie le fichier sans ouvrir de session de lecture. Sinon, tous les appareils
+  // ayant le même identifiant, chaque nouveau fichier met fin au précédent (« terminated session ») :
+  // transfert coupé ou refusé (503). Mesuré le 29/12/2026, 6 titres à la fois : 5 sur 40 entiers sans, 40 avec.
+  const fileUrl = (partKey) => plexUrl(partKey, { download: "1" });
 
   // 12. Streaming direct fichier vidéo (MP4 Direct Play avec support Range HTTP)
   router.get("/api/stream/file", (req, res) => {
     const partKey = req.query.key;
     if (!isPartKey(partKey)) return res.status(400).send("Clé de fichier invalide");
-    proxyStream(req, res, plexUrl(partKey), { limit: openFile });
+    proxyStream(req, res, fileUrl(partKey), { limit: openFile });
   });
 
   // 13. Streaming Audio direct (Musique, CarPlay, écran de verrouillage)
   router.get("/api/stream/audio", (req, res) => {
     const partKey = req.query.key;
     if (!isPartKey(partKey)) return res.status(400).send("Clé de fichier invalide");
-    proxyStream(req, res, plexUrl(partKey), { limit: openFile });
+    proxyStream(req, res, fileUrl(partKey), { limit: openFile });
   });
 
   // Sessions de transcodage HLS : session -> identifiant Plex de l'appareil qui l'a ouverte
